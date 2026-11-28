@@ -90,6 +90,7 @@ asset/agentic-supply-chain/
     13_events.ipynb                    (monitoring.events - cross-twin detection layer)
     14_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; writes recommended_action onto events)
     15_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: applies nb 14 order-up-to per week + multi-level BOM explosion -> planned orders)
+    16_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned plans, human-gated lifecycle, audit log; mirrored to monitoring.plan_store_*)
     ... (per-stage notebooks added incrementally)
     (02 also emits monitoring.demand_forecast_error_sets - conformal calibration for 14)
   apps/
@@ -108,15 +109,16 @@ asset/agentic-supply-chain/
 
 ## Conventions (every build produces)
 
-- A derived schema (default name `monitoring`) — source/gold stays **read-only**, with one
-  exception: the demand forecast populates `gold.demandplan` (a canonical planning input).
+- A derived schema (default name `monitoring`) — source/gold stays **read-only**. The demand
+  forecast is written to `monitoring.demandplan` by default (override with the
+  `forecast_output_table` widget in `02` and `forecast_table` in `04`).
 - Canonical twin tables: `*_twin_current` and `*_twin_metrics_timeseries`.
 - Shared IDs threaded across layers (`event_id`, `forecast_run_id`,
 `recommendation_id`, `plan_version_id`, `agent_trace_id`, …) so events stay traceable.
 
 ## Reference implementation (CoffCoff)
 
-- Source: `mickmickstableawscoff_catalog.gold` (SAP S/4HANA-style gold layer).
-- Note: `gold.demandplan` exists but is **empty** — which is exactly why step 0 generates the
-forecast first. This is the typical real-world starting condition.
+- Source: `mickmickstableawscoff_catalog.gold_opus5` (SAP S/4HANA-style gold layer).
+- Note: the source `demandplan` table is **empty** — which is exactly why step 3 generates the
+forecast first (into `monitoring.demandplan`). This is the typical real-world starting condition.
 

@@ -71,6 +71,30 @@
   every assumption it rests on, why it is closed-form (no LP/MILP), and the upgrade path.</p>
 </header>
 
+<div class="section-title"><span class="num">0</span> Current status <span class="pill" style="background:var(--green-bg);color:var(--green)">built</span></div>
+<p class="section-sub">As of 2026-11-13, on the <code>gold_opus5</code> snapshot (data to 2026-08-04). The engine is built and runs in the pipeline after events (<code>13</code>) and before MRP (<code>15</code>).</p>
+<div class="card">
+<p>The latest run classified <strong>22 stocked material&nbsp;×&nbsp;plant items</strong>: <strong>6 in scope</strong> (3 purchased
+<code>PO</code>, 3 produced <code>PRODUCTION</code>) and 16 dependent-demand items handed to MRP. All 6 have enough backtest
+origins for a per-series conformal quantile (no <code>insufficient_calibration</code> fallbacks). Two items need an order now:</p>
+<table>
+  <tr><th>Item</th><th>Mode</th><th>P (weeks)</th><th>On-hand</th><th>On-order</th><th>Safety stock</th><th>S*</th><th>Suggested order</th></tr>
+  <tr><td>Cake Slice - Carrot</td><td>PO</td><td>2</td><td>403</td><td>1</td><td>104</td><td>814</td><td><strong>410</strong></td></tr>
+  <tr><td>Cake Slice - Chocolate Fudge</td><td>PO</td><td>2</td><td>503</td><td>206</td><td>109</td><td>1,005</td><td><strong>296</strong></td></tr>
+  <tr><td>Coff-Coff Branded Mug</td><td>PO</td><td>8</td><td>501</td><td>60</td><td>58</td><td>345</td><td>0</td></tr>
+  <tr><td>Roasted Coffee Beans 500g (Colombia)</td><td>PRODUCTION</td><td>2</td><td>2,860</td><td>0</td><td>230</td><td>1,471</td><td>0</td></tr>
+  <tr><td>Roasted Coffee Beans 500g (Guatemala)</td><td>PRODUCTION</td><td>2</td><td>3,252</td><td>0</td><td>275</td><td>1,659</td><td>0</td></tr>
+  <tr><td>Roasted Coffee Beans 500g (Swiss Water Decaf)</td><td>PRODUCTION</td><td>2</td><td>1,003</td><td>0</td><td>159</td><td>499</td><td>0</td></tr>
+</table>
+<p style="margin:6px 0;"><strong>Downstream:</strong> the time-phased MRP (<code>15</code>) re-applies each item's \(S^\star\) and safety stock
+week by week over 13 weeks and explodes the produced items through the BOM; its output is loaded into the Lakebase
+plan-of-record store (<code>16</code>) as a <code>recommended</code> plan that only a planner can approve and commit.</p>
+<div class="callout fix" style="margin-bottom:4px;"><span class="lbl">Recent change: on-order counts only open PO lines</span>
+On-order now comes from PO lines the source has <strong>not closed</strong> (<code>IsDelivered = false</code>). Before, it
+also counted the leftover quantity on lines the supplier had closed short (about 89,000 units across the procurement twin),
+which overstated the inventory position. That residual is now reported separately as <code>short_closed_qty</code>.</div>
+</div>
+
 <div class="section-title"><span class="num">1</span> Scope &amp; where it sits</div>
 <p class="section-sub">Step 7 (planning engines), first component. Consumes the twins + forecast backtest + <code>planning_config</code>; produces recommendations.</p>
 <div class="card">
@@ -80,7 +104,7 @@ stock, suggested order quantity) and writes <code>recommended_action</code> onto
 <ul class="tight">
   <li><strong>Point forecast</strong> and its <strong>rolling-origin backtest errors</strong> — from the demand forecast (<code>02</code>).</li>
   <li><strong>Lead time</strong> — from the <strong>procurement twin</strong> (purchased items) or the <strong>production twin</strong> (produced items).</li>
-  <li><strong>Inventory position</strong> (on-hand + on-order) — on-order = open POs (purchased) or open production/WIP (produced), from the <strong>inventory</strong>, <strong>procurement</strong> &amp; <strong>production</strong> twins.</li>
+  <li><strong>Inventory position</strong> (on-hand + on-order) — on-order = open PO lines not yet closed by the source (purchased) or open production/WIP (produced), from the <strong>inventory</strong>, <strong>procurement</strong> &amp; <strong>production</strong> twins.</li>
   <li><strong>Policy parameters</strong> (service level, MOQ, ...) — from <code>monitoring.planning_config</code>.</li>
 </ul>
 </div>
@@ -92,7 +116,7 @@ that have a <strong>sales demand forecast</strong>. How the target is <em>replen
 <ul class="tight">
   <li><strong>Independent + purchased</strong> (e.g. green beans sold bulk) → <code>replenishment_mode = PO</code>, supplier lead time.</li>
   <li><strong>Independent + produced</strong> (e.g. roasted 500g finished goods) → <code>replenishment_mode = PRODUCTION</code>; the order-up-to level is a <strong>master-production-schedule (MPS) signal</strong> handed to MRP / finite scheduling, production lead time.</li>
-  <li><strong>Dependent demand only</strong> (components/intermediates consumed in production — packaging, dairy, roasted bulk) → <code>MRP_DEPENDENT</code>: <strong>no reorder point</strong>. Their demand is derived by <strong>MRP</strong> (BOM explosion of the finished-goods plan), not forecast statistically.</li>
+  <li><strong>Dependent demand only</strong> (components/intermediates consumed in production — packaging, dairy, roasted bulk) → <code>MRP_DEPENDENT</code>: <strong>no reorder point</strong>. Their demand is derived by <strong>MRP</strong> (<code>15</code>, BOM explosion of the finished-goods plan), not forecast statistically.</li>
 </ul>
 <p style="margin:6px 0;">For an item with <strong>both</strong> independent and dependent demand (green beans are sold <em>and</em> roasted),
 this engine covers only the <strong>independent (sales)</strong> portion; MRP adds the dependent portion.</p>
@@ -125,7 +149,7 @@ quantile (systematic over-forecasting) never pushes \(S^\star\) below \(\mu_X\).
 <p style="margin:6px 0;"><strong>Sources:</strong> \(\mu_X\) = the per-period forecast summed over the window (\(\sum_{t\le P}\hat d_t\), from the forecast time-series);
 \(e_P\) sets from an extended <code>02</code> rolling-origin backtest (emitted for all horizons \(1\ldots H\); <code>14</code> picks \(h=P\) per series);
 \(P=L+R\) with \(L=\max(1,\lceil\)<code>avg_lead_time_days</code>\(/7\rceil)\) weeks and \(R\) = the twin refresh cadence (§2);
-position \(=\)<code>on_hand_qty</code>+on-order (open POs for purchased, open production/WIP for produced; backorders deliberately excluded, §3.6); \(\text{SL}=\)<code>service_level</code>; round to
+position \(=\)<code>on_hand_qty</code>+on-order (open, not-closed PO lines for purchased, open production/WIP for produced; backorders deliberately excluded, §3.6); \(\text{SL}=\)<code>service_level</code>; round to
 <code>order_multiple</code>; MOQ applies only when an order is actually triggered.</p>
 <p style="margin:6px 0;"><strong>Why this as v1:</strong> needs <strong>only point forecasts</strong> (no probabilistic model),
 is model-agnostic, and is correct for skewed demand (a quantile, not \(\mu\pm z\sigma\)). <strong>Deferred</strong>
@@ -180,7 +204,7 @@ lead-time variability is a documented upgrade (§8).</p>
 <div class="card">
 <div class="eq">\[ \mu_X=\sum_{t=\text{now}}^{\text{now}+P}\hat d_t \]</div>
 <p>The <strong>per-period forecast summed over the window</strong> — the forecast time-series over the first \(P\)
-periods (<code>demand_twin_metrics_timeseries</code> / <code>gold.demandplan</code>). This is readily available and
+periods (<code>demand_twin_metrics_timeseries</code>, built from our forecast in <code>monitoring.demandplan</code>). This is readily available and
 captures within-window trend/seasonality; a flat weekly rate \(\times P\) would be the cruder alternative.</p>
 </div>
 
@@ -239,12 +263,13 @@ Q_{\text{sugg}}=\begin{cases}0, & Q_{\text{raw}}\le 0\\[2pt] \max\!\big(\operato
 The engine never orders MOQ purely because of the floor — no order needed means no order. Rounding / MOQ reflect case
 packs and supplier minimums.</p>
 <p><strong>Inventory position = on-hand + on-order</strong> (<code>on_hand_qty</code> + on-order, where on-order =
-<code>open_po_qty</code> for purchased items or open production / WIP for produced items) —
-counting on-order stock avoids re-ordering what is already in transit or in production. The textbook position also subtracts
-<strong>backorders</strong>; v1 <strong>deliberately omits</strong> that term: <code>gold.outbounddeliveries</code> covers
-only 3 of 21 sold materials, so an ordered&nbsp;−&nbsp;delivered backlog is wildly overstated for the other 18 (see the
-architecture doc's data-realism gaps). Reinstate the backorder term once delivery coverage is completed in the synthetic
-data.</p>
+<code>open_po_qty</code> for purchased items — only lines the source has not closed — or open production / WIP for produced
+items) — counting on-order stock avoids re-ordering what is already in transit or in production. Lines the supplier closed
+short are <strong>not</strong> on-order: that quantity will never arrive. The textbook position also subtracts
+<strong>backorders</strong>; v1 <strong>still omits</strong> that term. It was dropped because outbound deliveries used to
+cover only a few sold materials, which made ordered&nbsp;−&nbsp;delivered backlog wildly overstated. The
+<code>gold_opus5</code> refresh closed that gap (deliveries now cover every shipped wholesale line, and counter / delivery
+orders carry no backlog), so the term can now be reinstated — an open item in §8.</p>
 </div>
 
 <h3>3.7 &nbsp;EOQ — a cost trade-off (informational)</h3>
@@ -260,7 +285,7 @@ data.</p>
   <tr><td>\(\mu_X\)</td><td>Expected demand over \(P\)</td><td><strong>demand twin / forecast</strong> — sum of per-period <code>forecast_qty</code> over the first \(P\) periods</td></tr>
   <tr><td>\(\{e_h\}\)</td><td>Cumulative \(h\)-step forecast errors, \(h=1\ldots H\)</td><td><strong><code>02</code> rolling-origin backtest</strong> — per-series raw error <em>sets</em> for every horizon up to \(H\) = max plausible lead time (new output); <code>14</code> selects \(h=P\) per series. Raw sets, not pre-baked quantiles, so <code>14</code> can apply the conformal order statistic, the SS floor, and pooling — and <code>02</code> stays decoupled from per-material lead times (which come from the procurement twin, built later)</td></tr>
   <tr><td>\(L,R\) (→\(P\))</td><td>Lead time (weeks), review period</td><td>\(L=\max(1,\lceil\)lead_days\(/7\rceil)\) from the <strong>procurement twin</strong> (<code>avg_lead_time_days</code>, purchased) or the <strong>production twin</strong> (<code>avg_actual_lead_time_hours</code>&nbsp;/&nbsp;24, produced); \(R\) = review period via <code>planning_config</code></td></tr>
-  <tr><td>Inventory position</td><td>on-hand + on-order</td><td><strong>inventory</strong> (<code>on_hand_qty</code>) + on-order: <strong>procurement</strong> (<code>open_po_qty</code>) or <strong>production</strong> (<code>open_production_qty</code>)</td></tr>
+  <tr><td>Inventory position</td><td>on-hand + on-order</td><td><strong>inventory</strong> (<code>on_hand_qty</code>) + on-order: <strong>procurement</strong> (<code>open_po_qty</code>, open lines only) or <strong>production</strong> (<code>open_production_qty</code>)</td></tr>
   <tr><td>SL, MOQ, multiple, \(K,h\)</td><td>Policy parameters</td><td><strong><code>planning_config</code></strong> via <code>cfg()</code></td></tr>
   <tr><td>Primary supplier</td><td>For the PO recommendation</td><td><strong>procurement twin</strong> — the <strong>largest-PO-volume</strong> supplier per material&nbsp;×&nbsp;plant (single-source assumption)</td></tr>
 </table>
@@ -269,7 +294,7 @@ data.</p>
 <table>
   <tr><th>Key</th><th>Default</th><th>Role</th></tr>
   <tr><td><code>service_level</code></td><td>0.95</td><td>SL — the residual-quantile / cycle service level</td></tr>
-  <tr><td><code>policy_type</code> <span class="pill">to add</span></td><td>periodic</td><td><code>periodic</code> (\(P=L+R\), v1 — batch-fed twins) | <code>continuous</code> (\(P=L\), once feeds are real-time)</td></tr>
+  <tr><td><code>policy_type</code> <span class="pill">not yet in config</span></td><td>periodic</td><td><code>periodic</code> (\(P=L+R\), v1 — batch-fed twins) | <code>continuous</code> (\(P=L\), once feeds are real-time)</td></tr>
   <tr><td><code>review_period_days</code></td><td>7</td><td>\(R\) — set to the twin refresh cadence; drops toward 0 as pipelines go real-time</td></tr>
   <tr><td><code>min_order_qty</code></td><td>0</td><td>MOQ floor</td></tr>
   <tr><td><code>order_multiple</code></td><td>1</td><td>Rounding multiple</td></tr>
@@ -281,7 +306,8 @@ data.</p>
 <ul class="tight">
   <li><strong><code>02</code> (extended):</strong> per-series <strong>cumulative forecast-error sets for all horizons \(h=1\ldots H\)</strong> (\(H\) = max plausible lead time) from the rolling-origin backtest — the calibration data for the conformal buffer; <code>14</code> picks \(h=P\) per series.</li>
   <li><strong><code>monitoring.inventory_policy</code>:</strong> per material&nbsp;&times;&nbsp;plant — \(\mu_X\), \(P\), \(SS=\max(0,\hat Q_{\text{SL}})\), \(S^\star\), inventory position, suggested order qty, primary supplier, achieved-coverage + <code>insufficient_calibration</code> flags; deterministic overwrite, commented.</li>
-  <li><strong>Event write-back:</strong> <code>recommended_action</code> on open inventory events (e.g. <em>"Below reorder point (S*=1,240, position=310) — suggest PO of 1,300 to EcoPack Solutions"</em>), folded into <code>events</code> by a <code>LEFT JOIN</code> (idempotent).</li>
+  <li><strong>Event write-back:</strong> <code>recommended_action</code> on open inventory events (e.g. <em>"Below reorder point (S*=1,240, position=310) — suggest PO of 1,300 to EcoPack Solutions"</em>), written by an idempotent <code>MERGE</code>. Run after <code>13</code> (re-running events resets the actions); MRP (<code>15</code>) then appends its weekly plan to the same events.</li>
+  <li><strong>Consumed by MRP (<code>15</code>):</strong> \(S^\star\) and \(SS\) are the per-week targets of the time-phased plan; the MRP result becomes a plan version in the Lakebase plan-of-record store (<code>16</code>).</li>
 </ul>
 </div>
 
@@ -312,14 +338,16 @@ v1 fixes \(L\) (uses the mean lead time, no lead-time variability), targets cycl
 <div class="card">
 <p>Upgrade ladder from the conformal v1 (each additive, no rework):</p>
 <ul class="tight">
-  <li><span class="pill">recommended</span> Have <code>02</code> emit the per-series cumulative-error <em>sets</em> for all horizons \(1\ldots H\) from its existing rolling-origin backtest.</li>
+  <li><span class="pill" style="background:var(--green-bg);color:var(--green)">done</span> <code>02</code> emits the per-series cumulative-error <em>sets</em> for all horizons \(1\ldots H\) (<code>monitoring.demand_forecast_error_sets</code>).</li>
+  <li><span class="pill" style="background:var(--green-bg);color:var(--green)">done</span> On-order counts only open (not closed-short) PO lines; MRP time-phases them as dated scheduled receipts.</li>
+  <li><strong>Reinstate the backorder term</strong> in the inventory position, now that delivery coverage is complete (§3.6).</li>
   <li><strong>Time-series conformal</strong> (EnbPI / ACI, block bootstrap) for coverage under autocorrelation &amp; drift — also the principled fix for overlapping-origin correlation (§7).</li>
   <li><strong>Heteroscedastic / conditional residuals</strong> (relative errors, seasonal buckets).</li>
   <li><strong>Lead-time variability</strong> — random \(P\) (sample \(L\)); reintroduces the \(\mu_d^2\sigma_L^2\) effect.</li>
   <li><strong>Generative probabilistic modelling</strong> (Poisson/NB/Croston + Monte-Carlo) for intermittent / lumpy SKUs where point-forecast residuals are ill-defined; classify by ADI / CV².</li>
   <li><strong>Real-time twin feeds</strong> — \(R\to0\Rightarrow P\to L\): shorter protection interval, residuals measured at a shorter horizon, less safety stock (a quantifiable win from the streaming upgrade).</li>
   <li>Fill-rate (\(\beta\)) target; EOQ with unit cost.</li>
-  <li>Later &amp; partly data-blocked: MEIO (network safety-stock placement), capacitated scheduling / distribution planning (LP/MILP).</li>
+  <li>Next in the build: finite-capacity production scheduling over the MRP plan. Later: MEIO (network safety-stock placement), distribution planning (LP/MILP).</li>
 </ul>
 </div>
 
@@ -330,16 +358,17 @@ v1 fixes \(L\) (uses the mean lead time, no lead-time variability), targets cycl
 when items share constraints or there are combinatorial trade-offs:</p>
 <table>
   <tr><th>Problem</th><th>Method</th><th>Status here</th></tr>
-  <tr><td>Single-item reorder point / safety stock / EOQ</td><td>Closed-form / conformal quantile</td><td>This notebook</td></tr>
-  <tr><td>Capacitated lot-sizing / production scheduling</td><td>MILP</td><td>Later — blocked (needs <code>routing_master</code>, <code>setup_matrix</code>)</td></tr>
-  <tr><td>Distribution / transportation planning</td><td>LP/MILP</td><td>Later — blocked (needs <code>distribution_network_master</code>)</td></tr>
+  <tr><td>Single-item reorder point / safety stock / EOQ</td><td>Closed-form / conformal quantile</td><td>This notebook (built)</td></tr>
+  <tr><td>Multi-level, time-phased requirements</td><td>MRP (netting + BOM explosion)</td><td>Built — <code>15</code> (infinite capacity)</td></tr>
+  <tr><td>Capacitated lot-sizing / production scheduling</td><td>Heuristic, then MILP</td><td>Next — data now available (<code>routings</code>, <code>workcentres</code>, <code>setupmatrix</code> in <code>gold_opus5</code>)</td></tr>
+  <tr><td>Distribution / transportation planning</td><td>LP/MILP</td><td>Later — rated freight lanes now in source; outlet / distribution network model still missing</td></tr>
   <tr><td>Multi-echelon safety-stock placement</td><td>Heuristic / LP relaxation</td><td>Later</td></tr>
   <tr><td>Joint replenishment under shared budget / space / MOQ</td><td>MILP</td><td>Later</td></tr>
 </table>
 </div>
 
 <p class="foot">Companion to <code>notebooks/14_inventory_policy.ipynb</code> (planning engine · inventory policy).
-Part of the CoffCoff agentic supply-chain build. Equations rendered with MathJax.</p>
+Part of the CoffCoff agentic supply-chain build. Status updated 2026-11-13 (source <code>gold_opus5</code>, snapshot 2026-08-04). Equations rendered with MathJax.</p>
 
 </div>
 </body>

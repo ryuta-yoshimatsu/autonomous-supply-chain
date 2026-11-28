@@ -278,7 +278,7 @@
         <span class="psep">→</span>
         <div class="pstep"><span class="pdot" style="background:var(--green)"></span><span class="pn">2</span><span class="ptxt">Inventory optimization</span><span class="psub"><strong>Built (nb 14):</strong> split-conformal reorder point / safety stock to hit target service levels at minimum stock.</span></div>
         <span class="psep">→</span>
-        <div class="pstep"><span class="pdot" style="background:var(--green)"></span><span class="pn">3</span><span class="ptxt">Supply / MRP planning</span><span class="psub"><strong>Built (nb 15):</strong> net demand against on-hand &amp; open POs, explode the BOM, and generate planned purchase / production orders.</span></div>
+        <div class="pstep"><span class="pdot" style="background:var(--green)"></span><span class="pn">3</span><span class="ptxt">Supply / MRP planning</span><span class="psub"><strong>Built (nb 15):</strong> net demand against on-hand &amp; open POs (dated by due week), explode the BOM, and generate planned purchase / production orders.</span></div>
         <span class="psep">→</span>
         <div class="pstep"><span class="pdot" style="background:var(--amber)"></span><span class="pn">4</span><span class="ptxt">Production scheduling</span><span class="psub">Sequence orders against finite work-centre capacity (ROASTER, PACKING).</span></div>
         <span class="psep">→</span>
@@ -287,7 +287,7 @@
         <div class="pstep"><span class="pdot" style="background:var(--amber)"></span><span class="pn">6</span><span class="ptxt">S&amp;OP / IBP</span><span class="psub">Reconcile demand vs constrained supply vs finance — needed because the pipeline is sequential &amp; capacity-constrained — then commit the approved plan-of-record.</span></div>
       </div>
       <div class="pcross">↺ Cross-cutting at every step — <strong>scenario &amp; what-if simulation</strong> + <strong>optimization engine</strong> &nbsp;<span class="badge b-red" style="padding:2px 9px"><span class="dot"></span>to build</span></div>
-      <p class="role" style="margin:14px 0 0"><strong>Writes:</strong> plan-of-record + scenario versions → Lakebase (Postgres) + Delta &nbsp;<span class="badge b-red" style="padding:2px 9px"><span class="dot"></span>store must be built</span></p>
+      <p class="role" style="margin:14px 0 0"><strong>Writes:</strong> plan-of-record + scenario versions → Lakebase (Postgres) + Delta &nbsp;<span class="badge b-green" style="padding:2px 9px"><span class="dot"></span>store built (nb 16)</span></p>
     </div>
 
     <div class="arrow">▼ &nbsp;committed plan</div>
@@ -327,7 +327,7 @@
         <span class="chip">Diagnose deviation</span>
         <span class="chip">Run / compare scenarios</span>
         <span class="chip">Notify · expedite PO · reschedule · rebalance inventory</span>
-        <span class="chip"><span class="dot" style="background:var(--amber)"></span>HITL approval</span>
+        <span class="chip"><span class="dot" style="background:var(--amber)"></span>HITL approval (enforced in the plan store; agent to build)</span>
       </div>
     </div>
 
@@ -359,13 +359,13 @@
         <td><span class="cap">Inventory optimization</span></td>
         <td>Safety stock, reorder points, multi-echelon targets, days-of-cover</td>
         <td>On-hand stock, lead time + variability, service-level targets</td>
-        <td class="status s-green">✅ <strong>Already built:</strong> split-conformal reorder-point / safety-stock engine (nb <code>14</code>) over on-hand + policy params in <code>planning_config</code>; writes <code>inventory_policy</code> + event recommendations<br><span style="font-weight:400;color:var(--muted)">purchased items; produced / dependent items handed to MRP</span></td>
+        <td class="status s-green">✅ <strong>Already built:</strong> split-conformal reorder-point / safety-stock engine (nb <code>14</code>) over on-hand + on-order (open PO lines only) + policy params in <code>planning_config</code>; writes <code>inventory_policy</code> + event recommendations (current run: 6 items in scope, 2 reorder suggestions)<br><span style="font-weight:400;color:var(--muted)">independent-demand items: purchased → PO, produced → PRODUCTION target; dependent-only items handed to MRP. Backorder term still omitted (can now be reinstated)</span></td>
       </tr>
       <tr>
         <td><span class="cap">Supply / procurement planning (MRP)</span></td>
         <td>Net requirements → planned purchase orders</td>
         <td>Demand, on-hand, on-order (open POs), BOM, lead times</td>
-        <td class="status s-green">✅ <strong>Already built:</strong> time-phased weekly MRP (nb <code>15</code>) over BOM, open POs &amp; on-hand in gold_opus5 and the demand forecast — multi-level BOM explosion → planned orders in <code>mrp_plan</code> (33 materials × 13 weeks)<br><span style="font-weight:400;color:var(--muted)">supplier OTIF / on-time / in-full measured line-level (quantity-weighted variant optional)</span></td>
+        <td class="status s-green">✅ <strong>Already built:</strong> time-phased weekly MRP (nb <code>15</code>) over BOM, open POs &amp; on-hand in gold_opus5 and the demand forecast — multi-level BOM explosion → planned orders in <code>mrp_plan</code> (33 materials × 13 weeks); open PO lines enter as dated scheduled receipts (<code>procurement_open_receipts</code>)<br><span style="font-weight:400;color:var(--muted)">infinite capacity until the finite scheduler lands; supplier OTIF / on-time / in-full measured line-level (quantity-weighted variant optional)</span></td>
       </tr>
       <tr>
         <td><span class="cap">Production planning &amp; finite scheduling</span></td>
@@ -389,7 +389,7 @@
         <td><span class="cap">Scenario &amp; what-if simulation</span></td>
         <td>Compare plan options (expedite vs delay, demand surge)</td>
         <td>Versioned plan store + a re-run engine</td>
-        <td class="status s-red">❌ build scenario /<br><span style="font-weight:400;color:var(--muted)">plan-of-record store</span></td>
+        <td class="status s-amber">🟡 <strong>plan-of-record + scenario store built</strong> (nb <code>16</code>, Lakebase): versioned plans, scenarios with assumptions, human-gated approval<br><span style="font-weight:400;color:var(--muted)">the re-run engine that applies a scenario's assumptions and re-plans into a new version is still to build</span></td>
       </tr>
       <tr>
         <td><span class="cap">Optimization engine</span></td>
@@ -409,7 +409,7 @@
   <!-- DATA GAP -->
   <h2 class="section-title"><span class="num">3</span>Data Readiness — Gaps Filled vs Still Missing</h2>
   <div class="gap-banner">
-    The source is now <strong><code>mickmickstableawscoff_catalog.gold_opus5</code></strong> (snapshot to <strong>2026-08-04</strong>), and every <code>monitoring</code> table was rebuilt from it on 2026-10-30. The refresh <strong>closed three data-realism gaps</strong>: wholesale orders now carry a realistic requested-delivery lead time, outbound deliveries cover all shipped (wholesale) order lines, and the roasted-500g chain is consumed continuously with right-sized stock. It also added <strong>720 rated freight lanes</strong> to 40 wholesale destinations. The forecast, planning parameters, inventory policy and <strong>MRP engine are built</strong>; the forecast is now written to <code>monitoring.demandplan</code> so the source schema stays read-only. What remains to build is the <strong>finite-capacity scheduler, freight-lane optimization, outlet / distribution network model, and the plan-of-record store</strong>; one new data gap is that the snapshot has <strong>no open production orders (no WIP)</strong>. Cards below are marked <span style="color:#1d5b3a;font-weight:700">Now in gold / Fixed in refresh / Already built</span>, <span style="color:var(--amber);font-weight:700">Data-realism gap / Partial</span>, or <span style="color:var(--red);font-weight:700">Missing</span>.
+    The source is now <strong><code>mickmickstableawscoff_catalog.gold_opus5</code></strong> (snapshot to <strong>2026-08-04</strong>), and every <code>monitoring</code> table was rebuilt from it on 2026-10-30. The refresh <strong>closed three data-realism gaps</strong>: wholesale orders now carry a realistic requested-delivery lead time, outbound deliveries cover all shipped (wholesale) order lines, and the roasted-500g chain is consumed continuously with right-sized stock. It also added <strong>720 rated freight lanes</strong> to 40 wholesale destinations. The forecast, planning parameters, inventory policy, <strong>MRP engine and the Lakebase plan-of-record store are built</strong>; the forecast is now written to <code>monitoring.demandplan</code> so the source schema stays read-only. On 2026-11-12 the planning chain was re-run so that only <strong>open purchase-order lines</strong> count as supply (lines the supplier closed short no longer do), arriving in MRP as dated scheduled receipts. What remains to build is the <strong>finite-capacity scheduler (next), freight-lane optimization, outlet / distribution network model, and the scenario re-run engine</strong>; one new data gap is that the snapshot has <strong>no open production orders (no WIP)</strong>. Cards below are marked <span style="color:#1d5b3a;font-weight:700">Now in gold / Fixed in refresh / Already built</span>, <span style="color:var(--amber);font-weight:700">Data-realism gap / Partial</span>, or <span style="color:var(--red);font-weight:700">Missing</span>.
   </div>
 
   <div class="gap-grid">
@@ -513,13 +513,13 @@
       <p class="fill">Transport actuals are live in the twin and lane rates are in the source; next build freight-lane rate benchmarking and a transport/distribution planning engine.</p>
     </div>
 
-    <div class="gap-card">
-      <h4><span class="stg">6 · S&amp;OP / Orchestration</span> Plan-of-record &amp; scenario store <span class="miss">Missing</span></h4>
-      <p>There is nowhere to hold a committed plan or compare versioned what-if scenarios — required for any orchestration loop.</p>
-      <span class="lbl">Blocks</span>
-      <p>Scenario / what-if, re-plan loop, agent commits, plan-vs-actual.</p>
-      <span class="lbl">How we fill it</span>
-      <p class="fill">Stand up a Lakebase (Postgres) plan-of-record + scenario store, mirrored to Delta.</p>
+    <div class="gap-card done">
+      <h4><span class="stg">6 · S&amp;OP / Orchestration</span> Plan-of-record &amp; scenario store <span class="miss">Already built</span></h4>
+      <p>A Lakebase (Postgres) store, schema <code>plan_store</code>, now holds versioned plans (<code>plan_version</code> + time-phased <code>plan_line</code> with planner overrides), what-if <code>scenario</code>s, an append-only approval log, event workflow and agent actions. Every status change goes through <code>transition_plan()</code>, which only lets a <strong>human</strong> approve, commit, reject or roll back, and keeps <strong>one committed plan per plan type</strong>. The latest MRP run (2026-11-12, with dated open-PO receipts) is loaded as the Baseline <code>SUPPLY</code> plan (429 lines, 33 items), currently <code>recommended</code> and awaiting approval; the earlier 2026-10-30 baseline was <code>rejected</code> by a planner. Older never-approved recommendations are superseded automatically when a new run lands.</p>
+      <span class="lbl">Unblocks</span>
+      <p>Agent commits behind a human gate, plan-vs-actual against the committed plan, and scenario comparison once the re-run engine exists.</p>
+      <span class="lbl">Source</span>
+      <p class="fill">nb 16 → Lakebase <code>plan_store</code>, snapshot-mirrored to <code>monitoring.plan_store_*</code> + <code>v_plan_versions</code> / <code>v_plan_of_record</code>.</p>
     </div>
 
     <div class="gap-card partial">
@@ -540,7 +540,7 @@
   <div class="strength-grid">
     <div class="strength-card">
       <h4>Human approval for consequential actions</h4>
-      <p>Agents can diagnose, simulate, draft, and recommend. Planner approval is required before committing a new plan, changing production schedules, expediting purchase orders, or contacting customers / suppliers.</p>
+      <p>Agents can diagnose, simulate, draft, and recommend. Planner approval is required before committing a new plan, changing production schedules, expediting purchase orders, or contacting customers / suppliers. For plans this is enforced in the database: <code>plan_store.transition_plan()</code> rejects approve / commit from anyone but a human.</p>
     </div>
     <div class="strength-card">
       <h4>Evidence-backed recommendations</h4>
@@ -569,7 +569,7 @@
   </div>
 
   <div class="footer">
-    CoffCoff Agentic Supply Chain · Closed-Loop Orchestration Architecture · readiness verified against <code>mickmickstableawscoff_catalog.gold_opus5</code> (snapshot 2026-08-04, monitoring rebuilt 2026-10-30)
+    CoffCoff Agentic Supply Chain · Closed-Loop Orchestration Architecture · readiness verified against <code>mickmickstableawscoff_catalog.gold_opus5</code> (snapshot 2026-08-04, monitoring rebuilt 2026-10-30, planning chain re-run 2026-11-12)
   </div>
 
 </div>

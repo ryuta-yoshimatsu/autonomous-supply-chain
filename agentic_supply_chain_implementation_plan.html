@@ -378,7 +378,7 @@
     <div class="twin-card">
       <h3>Procurement Twin</h3>
       <p>This twin represents the inbound supply network: which suppliers are expected to deliver which materials, when they are expected to arrive, and how reliable each supplier has been historically.</p>
-      <p>It should track open and past-due purchase orders, expected receipts, supplier OTIF, in-full rate, lead-time variability, rejected quantities, invoice accuracy, and supplier/material risk. It feeds MRP, stockout-risk analysis, supplier alerts, and agent recommendations like expediting or switching suppliers.</p>
+      <p>It should track open and past-due purchase orders, expected receipts, supplier OTIF, in-full rate, lead-time variability, rejected quantities, invoice accuracy, and supplier/material risk. It feeds MRP, stockout-risk analysis, supplier alerts, and agent recommendations like expediting or switching suppliers. <em>Built (nb 06):</em> open quantity counts only PO lines the source has not closed; lines closed short are reported as <code>short_closed_qty</code>, and every open line with its due date goes to <code>procurement_open_receipts</code> for MRP.</p>
       <p><em>Metric option:</em> supplier reliability rates (OTIF, on-time, in-full) are computed <strong>line-level</strong> by default; a <strong>quantity-weighted</strong> variant — weighting each PO line by its quantity so large orders count more — is an optional extension.</p>
       <div class="mini">Inputs</div>
       <div class="pill-list"><span class="pill">vendorperformance</span><span class="pill">materialsmd</span><span class="pill">inventorysnapshots</span></div>
@@ -476,6 +476,9 @@
         <li>Inventory policy engine: safety stock, reorder points, coverage targets.</li>
         <li>MRP engine: demand netting, BOM explosion, planned POs / production orders.</li>
         <li>Production scheduler and distribution planner after missing master data is modeled.</li>
+        <li><strong style="color:var(--green)">Built (nb 14):</strong> split-conformal order-up-to policy for independent-demand items (purchased → PO, produced → PRODUCTION target); on-order counts only open PO lines. Current run: 6 items in scope, 2 reorder suggestions.</li>
+        <li><strong style="color:var(--green)">Built (nb 15):</strong> 13-week time-phased MRP that re-applies the nb 14 policy and explodes the BOM; open PO lines enter as dated scheduled receipts (from <code>procurement_open_receipts</code>, nb 06). Infinite capacity.</li>
+        <li><strong style="color:var(--amber)">Next:</strong> finite-capacity scheduler over MRP's planned production (routings, work-centre capacity, setup matrix), with weekly utilisation and capacity-overload events, then the governed agent.</li>
       </ul>
     </div>
     <div class="phase-card">
@@ -485,6 +488,7 @@
         <li>Use Lakebase for operational plan state, mirrored to Delta for analytics.</li>
         <li>Lifecycle: draft, simulated, recommended, approved, committed, monitored, superseded.</li>
         <li>Keep approval, rollback, and scenario comparison history.</li>
+        <li><strong style="color:var(--green)">Built (nb 16):</strong> Lakebase project <code>agentic-supply-chain</code>, schema <code>plan_store</code>; the latest MRP run is loaded as a Baseline <code>SUPPLY</code> plan (<code>recommended</code>; older never-approved recommendations are superseded automatically, and the 2026-10-30 baseline was rejected by a planner), approval and commit are human-only, mirrored to <code>monitoring.plan_store_*</code>. Next: scenario re-run engine and an approval UI.</li>
       </ul>
     </div>
     <div class="phase-card">
@@ -536,7 +540,7 @@
       <tr><td>Network nodes / edges</td><td><span class="status-green">Views first</span></td><td>Avoid creating and maintaining a graph model until a concrete planning or UI use case requires it.</td></tr>
       <tr><td>BOM / supplier / customer / routing relationship objects</td><td><span class="status-green">Views first; materialize selectively</span></td><td>Much of this can be retrieved from <code>gold_opus5</code>; only physicalize when semantics stabilize or performance demands it.</td></tr>
       <tr><td>Supply-chain events</td><td><span class="status-amber">One shared Delta table</span></td><td>Agents and alerting need one inbox across all twins, not five separate event models.</td></tr>
-      <tr><td>Plan versions, approvals, comments, overrides, agent action state</td><td><span class="status-red">Lakebase + Delta mirror</span></td><td>Mutable operational workflow state belongs in Lakebase; analytics and audit copies belong in Delta.</td></tr>
+      <tr><td>Plan versions, approvals, comments, overrides, agent action state</td><td><span class="status-green">Lakebase + Delta mirror (built, nb 16)</span></td><td>Mutable operational workflow state belongs in Lakebase; analytics and audit copies belong in Delta (<code>monitoring.plan_store_*</code>, <code>v_plan_versions</code>, <code>v_plan_of_record</code>).</td></tr>
     </tbody>
   </table>
 
@@ -566,7 +570,7 @@
       <tr><td>Control tower</td><td>Digital twin views</td><td>Interactive views of each twin's current state, history, related entities, risk signals, and dependencies.</td><td class="status-amber">Build</td><td>—</td></tr>
       <tr><td>Control tower</td><td><code>kpi_current</code>, <code>kpi_timeseries</code></td><td>Stable KPI layer for dashboard, alerts, and agents.</td><td class="status-amber">Build</td><td>—</td></tr>
       <tr><td>Events</td><td><code>events</code></td><td>Unified event model for abnormalities and recommended actions.</td><td class="status-amber">Build</td><td>—</td></tr>
-      <tr><td>Plan store</td><td>Lakebase + Delta plan-of-record</td><td>Versioned scenarios, approvals, committed plans, and action history.</td><td class="status-red">Missing</td><td>—</td></tr>
+      <tr><td>Plan store</td><td>Lakebase + Delta plan-of-record</td><td>Versioned scenarios, approvals, committed plans, and action history.</td><td class="status-green">Built</td><td style="color:var(--green)"><strong>nb 16:</strong> Postgres schema <code>plan_store</code> (scenario, plan_version, plan_line with planner overrides, append-only transition log, event_workflow; the agent's tool-call log is added with the agent). Status changes only via <code>transition_plan()</code>, which blocks non-human approve / commit / reject / rollback and keeps one committed plan per type. Current MRP baseline (2026-11-12, 429 lines, 33 items) awaiting approval, previous baseline rejected; snapshot-mirrored to Delta each run. Still to build: scenario re-run engine, plan-vs-actual monitor, approval UI.</td></tr>
       <tr><td>Agents</td><td>Governed UC-function tools</td><td>Diagnose, simulate, compare, recommend, request approval, commit approved actions.</td><td class="status-amber">Build</td><td>—</td></tr>
     </tbody>
   </table>
@@ -577,7 +581,7 @@
   <div class="risk-grid">
     <div class="risk-card">
       <h3>Human approval by default</h3>
-      <p>Agents can recommend and prepare actions, but planner approval is required before committing a plan, changing schedules, expediting POs, or sending supplier/customer communications.</p>
+      <p>Agents can recommend and prepare actions, but planner approval is required before committing a plan, changing schedules, expediting POs, or sending supplier/customer communications. For plans this is enforced in the plan store itself: <code>plan_store.transition_plan()</code> rejects approve / commit unless the actor is a human.</p>
     </div>
     <div class="risk-card">
       <h3>Evidence-backed decisions</h3>
@@ -595,7 +599,7 @@
   </div>
 
   <div class="footer">
-    CoffCoff Agentic Supply Chain Implementation Plan · Source: <code>mickmickstableawscoff_catalog.gold_opus5</code> (snapshot 2026-08-04) · Target: <code>mickmickstableawscoff_catalog.monitoring</code> (rebuilt 2026-10-30)
+    CoffCoff Agentic Supply Chain Implementation Plan · Source: <code>mickmickstableawscoff_catalog.gold_opus5</code> (snapshot 2026-08-04) · Target: <code>mickmickstableawscoff_catalog.monitoring</code> (rebuilt 2026-10-30, planning chain re-run 2026-11-12)
   </div>
 
 </div>

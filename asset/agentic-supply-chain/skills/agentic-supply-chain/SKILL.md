@@ -27,9 +27,9 @@ planning engines, agent) reads from the twins, not from raw source tables.
 
 ## Core principles (do not violate)
 
-- **Source/gold is read-only — one exception.** All derived state goes to a separate schema
-  (default `monitoring`). The sole exception is `gold.demandplan`: the demand forecast is a
-  canonical planning input, so Step 3 populates that gold table directly.
+- **Source/gold is read-only.** All derived state goes to a separate schema (default
+  `monitoring`), including the demand forecast: Step 3 writes `monitoring.demandplan` by default
+  (`forecast_output_table` widget in `02`; `04` reads it via its `forecast_table` widget).
 - **Agentic, not autonomous.** The agent diagnoses, recommends, simulates, and asks for
   approval. Consequential actions require a human gate.
 - **Stable core, pluggable logic.** Config only for enumerable variation (source/column
@@ -48,9 +48,9 @@ Copy this checklist and track progress:
 - [x] Step 3: Generate demand forecast (optional — only if a demand forecast is missing)
 - [x] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
 - [x] Step 5: KPI / control tower / twin views (metric views + AI/BI dashboard + Genie + network app)
-- [ ] Step 6: Events + alerts
+- [~] Step 6: Events + alerts (events table DONE; alert routing next)
 - [~] Step 7: Planning engines (inventory policy + MRP DONE; production scheduling [blocked] / distribution next)
-- [ ] Step 8: Plan-of-record + scenario store (Lakebase)
+- [x] Step 8: Plan-of-record + scenario store (Lakebase; scenario re-run engine + approval UI next)
 - [ ] Step 9: Agentic orchestration
 ```
 
@@ -241,16 +241,39 @@ beans net once). **Consistency:** **week 1 of the MRP plan equals nb 14's "order
 0 for the overstocked roasted-500g), and the 13-week sum is the horizon requirement — so `14` and `15` agree.
 **Key point:** the order-up-to stays lead-time-sized; the horizon is covered by *re-applying* the short policy per
 week, not by targeting 13 weeks of stock. v1 caveats: **infinite capacity** (finite scheduling next, blocked on a
-routing master); **open orders folded into week-1 on-hand** (no dated scheduled receipts in source); **UOM**
+routing master); **open purchase orders are dated scheduled receipts** (`monitoring.procurement_open_receipts`
+from nb 06 — one row per PO line the source has not closed, `IsDelivered = false`; placed in its due week, overdue
+→ week 1; lines closed short are `short_closed_qty`, not supply), so week 1 equals nb 14 unless an open PO is due
+later in the horizon; open *production* orders still fold into week 1 (none in data); **UOM**
 normalized within a family (cross-family flagged `uom_mismatch` — e.g. milk ML vs stock L). **Known limitation:**
 mixed-demand items (green beans, sold *and* roasted) still share physical stock across `14` (independent) and `15`
-(dependent, lot-for-lot to nb 14 safety) — reconcile in **S&OP/IBP**. `# TODO — EXTEND`: dated scheduled receipts,
+(dependent, lot-for-lot to nb 14 safety) — reconcile in **S&OP/IBP**. `# TODO — EXTEND`:
 capacity checks, pegging, lot-sizing policies.
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state, mirrored to
 Delta for analytics/audit. Lifecycle: draft → simulated → recommended → approved → committed
 → monitored → superseded.
+
+**Plan store — DONE.** `notebooks/16_plan_store.ipynb` provisions (idempotently) a Lakebase Autoscaling project
+(default `agentic-supply-chain`, branch `production`, 5-min auto-suspend) and creates Postgres schema `plan_store`:
+`scenario` (JSON `assumptions`, one `is_baseline`), `plan_version` (`plan_type` × scenario × engine `source_refresh_id`,
+JSON `summary`), `plan_line` (material × plant × week from the engine + planner `override_*` columns),
+`plan_status` / `allowed_transition` (the lifecycle as data, incl. `rejected` and `ROLLBACK`), append-only
+`plan_transition_log` (actor, `actor_type` human/agent/system, `agent_trace_id`), `event_workflow` (mutable
+status/owner/note per `event_id`; new events inserted, human edits never overwritten). The agent's tool-call log is
+added in Step 9 (not pre-created). Older never-approved `recommended` versions are moved to `superseded` by `system`
+when a new run lands.
+**All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
+validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`**, supersedes the previous
+plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
+Each run loads the latest `monitoring.mrp_plan` run as a Baseline `SUPPLY` version → `recommended` (keyed on the MRP
+`refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
+to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
+applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
+`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
+version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
+instead of the snapshot mirror.
 
 ### Step 9 — Agentic orchestration
 Deploy a Model Serving agent with **narrow governed tools** (read state, run scenario,

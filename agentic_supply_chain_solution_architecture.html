@@ -126,12 +126,13 @@
   <header class="hero">
     <p class="kicker">CoffCoff · Agentic Supply Chain</p>
     <h1>Solution Architecture — As Built</h1>
-    <p>The end-to-end Databricks solution as it runs today: read-only SAP-style source facts in <code>gold_opus5</code> feed a forecast, five digital twins, a governed relationship + KPI layer, a cross-twin events inbox, and two planning engines (inventory policy + time-phased MRP) — all in the <code>monitoring</code> schema and consumed by an AI/BI control tower, Genie, and the Twin Explorer app. The plan-of-record store and governed agent close the loop next.</p>
+    <p>The end-to-end Databricks solution as it runs today: read-only SAP-style source facts in <code>gold_opus5</code> feed a forecast, five digital twins, a governed relationship + KPI layer, a cross-twin events inbox, and two planning engines (inventory policy + time-phased MRP) — all in the <code>monitoring</code> schema and consumed by an AI/BI control tower, Genie, and the Twin Explorer app. Engine output becomes versioned, human-approved plans in a Lakebase plan-of-record store; the governed agent closes the loop next.</p>
     <div class="facts">
       <span class="fact">Catalog <b>mickmickstableawscoff_catalog</b></span>
       <span class="fact">Source <b>gold_opus5</b> · 24 tables · snapshot <b>2026-08-04</b></span>
-      <span class="fact">Derived <b>monitoring</b> · 17 tables · 4 views · 5 metric views</span>
-      <span class="fact">Last full rebuild <b>2026-10-30</b> · 14 notebooks · ~25 min serverless</span>
+      <span class="fact">Derived <b>monitoring</b> · 26 tables · 6 views · 5 metric views</span>
+      <span class="fact">Lakebase <b>plan_store</b> · 7 tables · added <b>2026-11-11</b></span>
+      <span class="fact">Last full rebuild <b>2026-10-30</b> · 14 notebooks · ~25 min serverless · planning chain re-run <b>2026-11-12</b></span>
     </div>
   </header>
 
@@ -248,9 +249,9 @@
       <div class="layer l-resp">
         <div class="lname">RESPOND<small>agentic orchestration</small></div>
         <div class="lbody">
-          <div class="node planned"><span class="st s-r"></span><h5>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase (Postgres) + Delta mirror</span><span class="m">draft → simulated → recommended → approved → committed → superseded</span></div>
-          <div class="node planned"><span class="st s-r"></span><h5>Governed agent</h5><span class="t">UC-function tools</span><span class="m">diagnose · run scenario · draft PO expedite / reschedule · cite evidence</span></div>
-          <div class="node planned"><span class="st s-r"></span><h5>Human-in-the-loop gate</h5><span class="m">planner approval for every consequential action · full audit log</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_store_*</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · MRP baseline 2026-11-12 (429 lines) recommended, awaiting approval · previous baseline rejected</span></div>
+          <div class="node planned"><span class="st s-r"></span><h5>Governed agent</h5><span class="t">UC-function tools</span><span class="m">diagnose · run scenario · draft PO expedite / reschedule · cite evidence · proposes draft plans into the store</span></div>
+          <div class="node partial"><span class="st s-a"></span><h5>Human-in-the-loop gate</h5><span class="m">enforced in the store: <code>transition_plan()</code> allows approve / commit only by a human, with an append-only audit log · approval UI to build</span></div>
         </div>
       </div>
     </div>
@@ -267,10 +268,10 @@
         <ul>
           <li><b>Unity Catalog</b> — governance, lineage, comments on every column</li>
           <li><b>Delta</b> tables · views · metric views</li>
-          <li><b>Serverless jobs</b> — notebooks 00–15</li>
+          <li><b>Serverless jobs</b> — notebooks 00–16</li>
           <li><b>SQL warehouse</b> — Serverless Starter (dashboard, Genie, app)</li>
           <li><b>Databricks Apps</b> — Twin Explorer</li>
-          <li><b>Lakebase</b> — plan store (planned)</li>
+          <li><b>Lakebase</b> — project <code>agentic-supply-chain</code>, plan store (1 CU, 5-min auto-suspend)</li>
         </ul>
       </div>
       <div class="rail-card">
@@ -288,7 +289,8 @@
           <li><code>forecast_version</code> / <code>JobRunId</code></li>
           <li><code>refresh_id</code> per twin build</li>
           <li><code>event_id</code> → <code>recommended_action</code></li>
-          <li><code>plan_version_id</code>, <code>agent_trace_id</code> (planned)</li>
+          <li><code>plan_version_id</code> per plan · <code>source_refresh_id</code> = MRP run</li>
+          <li><code>agent_trace_id</code> (column ready; agent planned)</li>
         </ul>
       </div>
     </div>
@@ -296,7 +298,7 @@
 
   <!-- ================= 2. DAG ================= -->
   <h2 class="section-title"><span class="num">2</span>Build Pipeline &amp; Data Lineage</h2>
-  <p class="section-sub">Notebook dependency graph as executed in the 2026-10-30 refresh (one serverless multi-task run). Arrows show which outputs each step consumes. 11 and 12 are one-time deploy steps for the dashboard and Genie space; they read the tables live and are not re-run on refresh.</p>
+  <p class="section-sub">Notebook dependency graph as executed in the 2026-10-30 refresh (one serverless multi-task run). Arrows show which outputs each step consumes. 16 (plan store, added 2026-11-11) runs after 15 and loads each new MRP run as a plan version. 11 and 12 are one-time deploy steps for the dashboard and Genie space; they read the tables live and are not re-run on refresh.</p>
 
   <div class="dag-wrap">
     <svg viewBox="0 0 1220 495" width="100%" style="min-width:1000px" role="img" aria-label="Notebook dependency graph">
@@ -307,7 +309,7 @@
       <!-- column labels -->
       <g font-size="11" fill="#7c6b5b" font-weight="700" letter-spacing="1">
         <text x="20" y="20">SOURCE</text><text x="170" y="20">FOUNDATION</text><text x="330" y="20">FORECAST</text>
-        <text x="490" y="20">TWINS</text><text x="680" y="20">GRAPH · KPI · DETECT</text><text x="880" y="20">PLAN</text><text x="1060" y="20">CONSUME</text>
+        <text x="490" y="20">TWINS</text><text x="680" y="20">GRAPH · KPI · DETECT</text><text x="880" y="20">PLAN</text><text x="1060" y="20">CONSUME · RESPOND</text>
       </g>
 
       <!-- edges (drawn first) -->
@@ -421,14 +423,22 @@
         <rect x="1058" y="176" width="150" height="48" rx="9" fill="#e6f4ec" stroke="#2e7d52"/>
         <text x="1133" y="196" text-anchor="middle" font-weight="700" fill="#1d5b3a">11 · dashboard</text>
         <text x="1133" y="212" text-anchor="middle" font-weight="700" fill="#1d5b3a">12 · Genie</text>
-        <rect x="1058" y="286" width="150" height="48" rx="9" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
-        <text x="1133" y="306" text-anchor="middle" font-weight="700" fill="#8e2018">Agent + plan store</text>
-        <text x="1133" y="322" text-anchor="middle" font-size="10" fill="#8e2018">Lakebase · HITL · planned</text>
+        <rect x="1058" y="270" width="150" height="48" rx="9" fill="#fbeedd" stroke="#c9791b"/>
+        <text x="1133" y="290" text-anchor="middle" font-weight="700" fill="#8a5210">16 · plan store</text>
+        <text x="1133" y="306" text-anchor="middle" font-size="10" fill="#8a5210">Lakebase · HITL gate</text>
+        <rect x="1058" y="350" width="150" height="40" rx="9" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
+        <text x="1133" y="368" text-anchor="middle" font-weight="700" fill="#8e2018">Governed agent</text>
+        <text x="1133" y="382" text-anchor="middle" font-size="10" fill="#8e2018">planned</text>
       </g>
 
+      <!-- 15 -> 16, agent -> store -->
+      <path d="M1042,300 L1056,296" stroke="#6b4bb0" stroke-width="1.8" fill="none" marker-end="url(#arp)"/>
+      <path d="M1133,350 L1133,320" stroke="#c9791b" stroke-width="1.6" fill="none" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+      <text x="1140" y="340" font-size="9.5" fill="#8a5210">proposes drafts</text>
+
       <!-- loop back -->
-      <path d="M1133,334 C1133,400 1060,402 1046,402" stroke="#c9791b" stroke-width="1.8" fill="none" stroke-dasharray="6 4" marker-end="url(#ar)"/>
-      <text x="1080" y="425" font-size="11" fill="#8a5210" font-weight="700">↻ re-plan loop</text>
+      <path d="M1133,390 C1133,420 1060,404 1046,402" stroke="#c9791b" stroke-width="1.8" fill="none" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+      <text x="1085" y="440" font-size="11" fill="#8a5210" font-weight="700">↻ re-plan loop</text>
 
       <!-- legend -->
       <g font-size="10.5" fill="#5a4a3b">
@@ -496,7 +506,7 @@
       <ul>
         <li>Types: stockout / low cover / overstock, supplier risk, bottleneck / low yield, fulfillment risk, forecast drift.</li>
         <li>Each row: entity, metric vs threshold, severity, owner, source table, <code>recommended_action</code>.</li>
-        <li>Mutable status / ownership moves to Lakebase later.</li>
+        <li>Mutable status / owner / notes live in Lakebase <code>event_workflow</code> (nb 16), so planner edits survive the rebuild.</li>
       </ul>
     </div>
     <div class="card c-plan">
@@ -504,7 +514,8 @@
       <p>Distribution-free order-up-to policy for independent-demand items: <code>S* = μ<sub>X</sub> + SS</code>, with <code>SS</code> the split-conformal quantile of cumulative P-step forecast errors.</p>
       <ul>
         <li><code>replenishment_mode</code>: <code>PO</code> (supplier lead time), <code>PRODUCTION</code> (production lead time), <code>MRP_DEPENDENT</code> (handed to MRP).</li>
-        <li>Writes quantified actions onto open inventory events.</li>
+        <li>Inventory position = on-hand + on-order; on-order counts only open PO lines (not lines closed short).</li>
+        <li>Writes quantified actions onto open inventory events. Current run: 6 items in scope, 2 reorder suggestions.</li>
       </ul>
     </div>
     <div class="card c-plan">
@@ -512,7 +523,9 @@
       <p>Time-phased weekly MRP over 13 weeks that re-applies nb 14's lead-time-sized policy week by week, then explodes planned production through the BOM.</p>
       <ul>
         <li>Low-level coded: parents before components; components get gross requirements from parent releases.</li>
-        <li>Week 1 equals nb 14's "order now?" decision by construction.</li>
+        <li>Open purchase orders arrive as dated scheduled receipts in their due week (overdue ones in week 1), from <code>procurement_open_receipts</code>.</li>
+        <li>Week 1 matches nb 14's "order now?" decision unless an open PO is due later in the horizon.</li>
+        <li>Infinite capacity — the finite-capacity scheduler is the next build step.</li>
         <li>Outputs projected on-hand, planned receipts and lead-time-offset releases.</li>
       </ul>
     </div>
@@ -525,11 +538,21 @@
         <li><b>Twin Explorer</b> — Streamlit app with per-twin filters, time-series drilldowns and the material-centric network graph; queries run as the signed-in user so UC permissions apply.</li>
       </ul>
     </div>
+    <div class="card c-resp">
+      <h4>Plan-of-record store <span class="tag tg">nb 16</span></h4>
+      <p>Lakebase (Postgres) holds mutable plan state; every run snapshots it to Delta (<code>monitoring.plan_store_*</code>) for the dashboard, Genie and the agent.</p>
+      <ul>
+        <li>Tables: <code>scenario</code>, <code>plan_version</code>, <code>plan_line</code> (+ planner overrides), <code>plan_transition_log</code> (append-only), <code>event_workflow</code>, plus <code>plan_status</code> / <code>allowed_transition</code>. The agent's tool-call log is added with the agent.</li>
+        <li>Lifecycle stored as data; all changes go through <code>transition_plan()</code>, which only lets a human approve, commit, reject or roll back.</li>
+        <li>One committed plan per type; committing supersedes the previous one atomically. Each new MRP run becomes a Baseline version in <code>recommended</code>; older never-approved recommendations move to <code>superseded</code> automatically.</li>
+        <li>Current state: the 2026-11-12 baseline is <code>recommended</code>; the 2026-10-30 baseline (which counted closed short-shipment residuals as supply) was <code>rejected</code> by a planner.</li>
+      </ul>
+    </div>
   </div>
 
   <!-- ================= 4. TABLE INVENTORY ================= -->
   <h2 class="section-title"><span class="num">4</span>Derived Object Inventory</h2>
-  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild.</p>
+  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild, the plan-store mirror added on 2026-11-11, and the 2026-11-12 re-run of the planning chain (nb 03, 06, 13–16) that added dated open-PO receipts.</p>
 
   <table>
     <thead><tr><th style="width:26%">Object</th><th style="width:9%">Type</th><th style="width:7%">Built by</th><th class="num" style="width:9%">Rows</th><th>Grain &amp; purpose</th></tr></thead>
@@ -540,7 +563,8 @@
       <tr><td><code>demand_forecast_error_sets</code></td><td>table</td><td>nb 02</td><td class="num">23,166</td><td>Cumulative h-step forecast errors for conformal calibration.</td></tr>
       <tr><td><code>demand_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 04</td><td class="num">33 / 10,083</td><td>Firm + open demand, backlog, forecast state and quality per series.</td></tr>
       <tr><td><code>inventory_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 05</td><td class="num">22 / 44,924</td><td>On-hand, consumption, days of cover, stockout / overstock flags per item.</td></tr>
-      <tr><td><code>procurement_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 06</td><td class="num">35 / 5,571</td><td>Supplier × material reliability, lead time, open POs, risk.</td></tr>
+      <tr><td><code>procurement_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 06</td><td class="num">35 / 5,571</td><td>Supplier × material reliability, lead time, open POs (open lines only), short-closed quantity, risk.</td></tr>
+      <tr><td><code>procurement_open_receipts</code></td><td>table</td><td>nb 06</td><td class="num">21</td><td>Open PO lines with due dates: MRP's dated scheduled receipts.</td></tr>
       <tr><td><code>production_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 07</td><td class="num">21 / 6,069</td><td>Yield, scrap, adherence, routed work content, bottleneck per item.</td></tr>
       <tr><td><code>distribution_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 08</td><td class="num">4 / 1,156</td><td>Shipped-series fill rate, OTIF, transit, freight cost, transport risk.</td></tr>
       <tr><td><code>v_network_nodes</code> / <code>v_network_edges</code></td><td>view</td><td>nb 09</td><td class="num">102 / 199</td><td>Typed twin-network graph for the app.</td></tr>
@@ -548,7 +572,12 @@
       <tr><td><code>*_metrics</code> (5)</td><td>metric view</td><td>nb 10</td><td class="num">—</td><td>Governed KPI definitions per twin.</td></tr>
       <tr><td><code>events</code></td><td>table</td><td>nb 13 (+14)</td><td class="num">25</td><td>Cross-twin abnormalities with severity, owner and recommended action.</td></tr>
       <tr><td><code>inventory_policy</code></td><td>table</td><td>nb 14</td><td class="num">22</td><td>Safety stock, order-up-to level, suggested order qty per item.</td></tr>
-      <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 15</td><td class="num">429</td><td>Material × week projected on-hand, planned receipts and releases.</td></tr>
+      <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 15</td><td class="num">429</td><td>Material × week scheduled receipts, projected on-hand, planned receipts and releases.</td></tr>
+      <tr><td><code>plan_store_plan_version</code> / <code>_plan_line</code></td><td>table</td><td>nb 16</td><td class="num">2 / 858</td><td>Mirror of Lakebase plan versions and their time-phased lines (current MRP baseline <code>recommended</code>, previous one <code>rejected</code>).</td></tr>
+      <tr><td><code>plan_store_scenario</code> / <code>_plan_transition_log</code></td><td>table</td><td>nb 16</td><td class="num">1 / 3</td><td>What-if scenarios (Baseline) and the append-only approval / status audit trail.</td></tr>
+      <tr><td><code>plan_store_event_workflow</code></td><td>table</td><td>nb 16</td><td class="num">25</td><td>Mutable status / owner per event.</td></tr>
+      <tr><td><code>plan_store_plan_status</code> / <code>_allowed_transition</code></td><td>table</td><td>nb 16</td><td class="num">8 / 14</td><td>The plan lifecycle as data, incl. which moves require a human.</td></tr>
+      <tr><td><code>v_plan_versions</code> / <code>v_plan_of_record</code></td><td>view</td><td>nb 16</td><td class="num">2 / 0</td><td>Plan versions with last transition; committed lines with overrides applied (empty until a plan is committed).</td></tr>
     </tbody>
   </table>
 
@@ -560,9 +589,9 @@
     <div class="card c-resp">
       <h4>Components to build <span class="tag tr">planned</span></h4>
       <ul>
-        <li><b>Plan-of-record &amp; scenario store</b> — Lakebase (Postgres) with a Delta mirror; versioned plans, approvals, rollback.</li>
+        <li><b>Finite-capacity scheduler (next)</b> — schedule MRP's planned production on ROASTER / PACKING within work-centre capacity and setup-matrix changeovers (heuristic, then OR-Tools); writes weekly utilisation, capacity-overload events and a capacity-feasible plan version.</li>
         <li><b>Governed agent</b> — UC-function tools (diagnose, simulate, draft actions), every call logged, human approval before commit.</li>
-        <li><b>Finite-capacity scheduler</b> — setup-matrix changeovers + OR-Tools sequencing on ROASTER / PACKING.</li>
+        <li><b>Scenario re-run engine &amp; approval UI</b> — apply a scenario's assumptions, re-run nb 14 / 15 into a new plan version, compare versions, and approve / commit from the Twin Explorer.</li>
         <li><b>Distribution &amp; freight-lane optimizer</b> — carrier / lane selection over the rated lane offers.</li>
         <li><b>SQL Alerts / anomaly jobs</b> — route events to owners; schedule the refresh as a recurring job.</li>
       </ul>
@@ -582,7 +611,7 @@
   </div>
 
   <div class="footer">
-    CoffCoff Agentic Supply Chain · Solution Architecture (as built) · source <code>mickmickstableawscoff_catalog.gold_opus5</code> · derived <code>mickmickstableawscoff_catalog.monitoring</code> · rebuilt 2026-10-30
+    CoffCoff Agentic Supply Chain · Solution Architecture (as built) · source <code>mickmickstableawscoff_catalog.gold_opus5</code> · derived <code>mickmickstableawscoff_catalog.monitoring</code> · rebuilt 2026-10-30 · planning chain re-run 2026-11-12
   </div>
 
 </div>
