@@ -90,7 +90,8 @@ asset/agentic-supply-chain/
     13_events.ipynb                    (monitoring.events - cross-twin detection layer)
     14_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; writes recommended_action onto events)
     15_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: applies nb 14 order-up-to per week + multi-level BOM explosion -> planned orders)
-    16_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned plans, human-gated lifecycle, audit log; mirrored to monitoring.plan_store_*)
+    16_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION plans, human-gated lifecycle, audit log; mirrored to monitoring.plan_store_*; run after 15 and 17)
+    17_production_schedule.ipynb       (finite-capacity scheduler for ROASTER / PACKING: monitoring.production_schedule + capacity_utilisation, CAPACITY_OVERLOAD / LATE_PRODUCTION events)
     ... (per-stage notebooks added incrementally)
     (02 also emits monitoring.demand_forecast_error_sets - conformal calibration for 14)
   apps/

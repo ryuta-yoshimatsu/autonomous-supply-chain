@@ -347,7 +347,7 @@ v1 fixes \(L\) (uses the mean lead time, no lead-time variability), targets cycl
   <li><strong>Generative probabilistic modelling</strong> (Poisson/NB/Croston + Monte-Carlo) for intermittent / lumpy SKUs where point-forecast residuals are ill-defined; classify by ADI / CV².</li>
   <li><strong>Real-time twin feeds</strong> — \(R\to0\Rightarrow P\to L\): shorter protection interval, residuals measured at a shorter horizon, less safety stock (a quantifiable win from the streaming upgrade).</li>
   <li>Fill-rate (\(\beta\)) target; EOQ with unit cost.</li>
-  <li>Next in the build: finite-capacity production scheduling over the MRP plan. Later: MEIO (network safety-stock placement), distribution planning (LP/MILP).</li>
+  <li>Built since: finite-capacity production scheduling over the MRP plan (<code>17</code>, roaster + packing, heuristic). Later: MEIO (network safety-stock placement), distribution planning (LP/MILP).</li>
 </ul>
 </div>
 
@@ -360,7 +360,7 @@ when items share constraints or there are combinatorial trade-offs:</p>
   <tr><th>Problem</th><th>Method</th><th>Status here</th></tr>
   <tr><td>Single-item reorder point / safety stock / EOQ</td><td>Closed-form / conformal quantile</td><td>This notebook (built)</td></tr>
   <tr><td>Multi-level, time-phased requirements</td><td>MRP (netting + BOM explosion)</td><td>Built — <code>15</code> (infinite capacity)</td></tr>
-  <tr><td>Capacitated lot-sizing / production scheduling</td><td>Heuristic, then MILP</td><td>Next — data now available (<code>routings</code>, <code>workcentres</code>, <code>setupmatrix</code> in <code>gold_opus5</code>)</td></tr>
+  <tr><td>Capacitated lot-sizing / production scheduling</td><td>Heuristic, then MILP</td><td>Built — <code>17</code> (heuristic finite scheduler with setup-matrix changeovers; MILP / CP-SAT later)</td></tr>
   <tr><td>Distribution / transportation planning</td><td>LP/MILP</td><td>Later — rated freight lanes now in source; outlet / distribution network model still missing</td></tr>
   <tr><td>Multi-echelon safety-stock placement</td><td>Heuristic / LP relaxation</td><td>Later</td></tr>
   <tr><td>Joint replenishment under shared budget / space / MOQ</td><td>MILP</td><td>Later</td></tr>

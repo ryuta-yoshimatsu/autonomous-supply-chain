@@ -65,7 +65,7 @@
 
 <header class="hero">
   <p class="kicker">CoffCoff · Agentic Supply Chain</p>
-  <h1>Notebook Reference — Purpose, Inputs &amp; Outputs (00–16)</h1>
+  <h1>Notebook Reference — Purpose, Inputs &amp; Outputs (00–17)</h1>
   <p>What each build notebook does and the data contract it reads and writes. Source facts stay in the
   read-only <code>gold</code> layer (<code>gold_opus5</code>, snapshot to 2026-08-04); everything derived —
   including the demand forecast in <code>monitoring.demandplan</code> — is written to the <code>monitoring</code> schema.
@@ -327,6 +327,25 @@
   </div>
 </div>
 
+<div class="card">
+  <h3><span class="nbnum">17</span> Finite-capacity production schedule</h3>
+  <p class="purpose">Schedules MRP's <code>PRODUCTION</code> planned orders on the <strong>ROASTER</strong> and
+  <strong>PACKING</strong> lines against real capacity, with sequence-dependent changeovers<span class="info" tabindex="0">i<span class="tip"><b>Heuristic v1</b> — each weekly MRP receipt is split into typical-size orders (median historical order quantity); each order costs the routing's full <code>CapacityLoadMinutes</code>. Week by week: orders due now go first, then if next week is over capacity its orders are pulled forward (preferring setup groups already running); what doesn't fit rolls over and is late. Setup groups in a week run in the order with the least changeover time from <code>setupmatrix</code>. Capacity = working days × <code>EffectiveDailyCapacityMinutes</code> × <code>sched_max_utilisation</code>. OR-Tools CP-SAT is the upgrade path.</span></span>.
+  Writes per-order start/finish times, a weekly required-vs-scheduled load per line, and raises
+  <code>CAPACITY_OVERLOAD</code> / <code>LATE_PRODUCTION</code> events. Current run: 411 orders; the roaster is
+  asked for 164% of capacity in week 10, the scheduler pulls work into week 9 and only 1 bulk order ends up late
+  (3 days); packing peaks at 13%.</p>
+  <div class="io">
+    <div class="box in"><span class="lbl">Inputs</span>
+      <span class="chip m">mrp_plan</span><span class="chip g">gold.workcentres</span><span class="chip g">gold.routings</span>
+      <span class="chip g">gold.setupmatrix</span><span class="chip g">gold.productionorders</span>
+      <span class="chip m">planning_config</span></div>
+    <div class="box out"><span class="lbl">Outputs</span>
+      <span class="chip m">production_schedule</span><span class="chip m">capacity_utilisation</span>
+      <span class="chip m">events (CAPACITY_OVERLOAD, LATE_PRODUCTION)</span></div>
+  </div>
+</div>
+
 <!-- PHASE 8 -->
 <div class="phase">Plan-of-record &amp; scenarios (Lakebase)</div>
 
@@ -334,25 +353,27 @@
   <h3><span class="nbnum">16</span> Plan-of-record + scenario store</h3>
   <p class="purpose">Turns engine output into <strong>governed, versioned plans</strong>. Provisions (idempotently) a
   Lakebase Postgres project and a <code>plan_store</code> schema, loads the latest MRP run as a <em>Baseline</em>
-  <code>SUPPLY</code> plan version moved to <code>recommended</code><span class="info" tabindex="0">i<span class="tip"><b>Plan lifecycle</b> — <code>draft → simulated → recommended → approved → committed → monitored → superseded</code> (plus <code>rejected</code>, and <code>ROLLBACK</code> to re-commit a superseded version). The allowed moves are stored as data in <code>allowed_transition</code>. Keyed on the MRP <code>refresh_id</code>, so re-running without a new MRP run adds no version. When a new run lands, older Baseline versions still in <code>recommended</code> (never approved) are moved to <code>superseded</code> by <code>system</code>; approved or committed plans are never touched.</span></span>,
+  <code>SUPPLY</code> plan version and the latest finite schedule (nb 17) as a <code>PRODUCTION</code> plan version, each moved to <code>recommended</code><span class="info" tabindex="0">i<span class="tip"><b>Plan lifecycle</b> — <code>draft → simulated → recommended → approved → committed → monitored → superseded</code> (plus <code>rejected</code>, and <code>ROLLBACK</code> to re-commit a superseded version). The allowed moves are stored as data in <code>allowed_transition</code>. Keyed on the engine <code>refresh_id</code>, so re-running without a new engine run adds no version. When a new run lands, older Baseline versions of the same plan type still in <code>recommended</code> (never approved) are moved to <code>superseded</code> by <code>system</code>; approved or committed plans are never touched.</span></span>,
   and registers new events for workflow tracking. Every status change goes through
   <code>plan_store.transition_plan()</code><span class="info" tabindex="0">i<span class="tip"><b>Human gate, enforced in the database</b> — <code>transition_plan()</code> validates the move, <b>refuses APPROVE / COMMIT / REJECT / ROLLBACK unless <code>actor_type = 'human'</code></b>, supersedes the previous plan-of-record atomically on commit, and appends an audit row (actor, actor type, comment, <code>agent_trace_id</code>). A partial unique index allows only <b>one committed plan per plan type</b>. The notebook runs a rolled-back check that an agent cannot approve.</span></span>,
   which only lets a human approve or commit. Every table is then snapshotted to Delta for the dashboard, Genie and
   the agent.</p>
   <div class="io">
     <div class="box in"><span class="lbl">Inputs</span>
-      <span class="chip m">mrp_plan</span><span class="chip m">events</span></div>
+      <span class="chip m">mrp_plan</span><span class="chip m">production_schedule</span>
+      <span class="chip m">capacity_utilisation</span><span class="chip m">events</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
       <span class="chip l">Lakebase plan_store<span class="info" tabindex="0">i<span class="tip"><b>The store itself (Postgres, mutable):</b> <code>plan_version</code> (one row per plan + status), <code>plan_line</code> (item × week numbers + planner overrides), <code>scenario</code>, <code>plan_transition_log</code> (audit trail), <code>plan_status</code> / <code>allowed_transition</code> (the approval rules as data), <code>event_workflow</code> (owner / status per event, survives the events rebuild), and the function <code>transition_plan()</code> — the only way to change a plan's status.</span></span></span>
       <span class="chip m">plan_store_* (Delta copy)<span class="info" tabindex="0">i<span class="tip">The same 7 tables copied to <code>monitoring</code> each run so the dashboard, Genie and UC queries can read them. Can be replaced by registering the Lakebase database as a Unity Catalog catalog (needs <code>CREATE CATALOG</code> on the metastore).</span></span></span>
-      <span class="chip m">v_plan_versions / v_plan_of_record<span class="info" tabindex="0">i<span class="tip"><code>v_plan_versions</code>: every plan with its latest status change. <code>v_plan_of_record</code>: the committed plan's lines with planner overrides applied.</span></span></span></div>
+      <span class="chip m">v_plan_versions / v_plan_of_record<span class="info" tabindex="0">i<span class="tip"><code>v_plan_versions</code>: every plan with its latest status change. <code>v_plan_of_record</code>: the committed lines per plan type with planner overrides applied.</span></span></span></div>
   </div>
-  <p class="note">Approval is deliberately manual: each new MRP run stays <code>recommended</code> until a planner
+  <p class="note">Approval is deliberately manual: each new engine run stays <code>recommended</code> until a planner
   approves and commits it, after which <code>v_plan_of_record</code> shows the committed lines (planner overrides applied).
   Human edits to <code>event_workflow</code> survive the rebuild of <code>monitoring.events</code>. Current state: the
-  2026-11-12 MRP baseline (with dated open-PO receipts) was approved and <code>committed</code> by a planner on
-  2026-11-28 and is the plan of record; the earlier 2026-10-30 baseline,
-  which counted closed short-shipment residuals as supply, was <code>rejected</code> by a planner.</p>
+  2026-11-28 MRP baseline and the first <code>PRODUCTION</code> plan (finite schedule, 51 lines) were approved and
+  <code>committed</code> by a planner on 2026-11-28 and are the plans of record; committing the new MRP baseline
+  superseded the 2026-11-12 one. The earlier 2026-10-30 baseline, which counted closed short-shipment residuals as
+  supply, was <code>rejected</code> by a planner.</p>
 </div>
 
 <p class="note">All <code>monitoring.*</code> tables/views are rebuilt deterministically (idempotent overwrite)
@@ -360,11 +381,11 @@ each run; the <code>plan_store_*</code> tables are snapshots of the mutable Lake
 where noted: <code>02 → 04</code> (forecast before demand twin), <code>03</code> before the twins (thresholds),
 <code>04 → 05</code> (demand twin feeds inventory days-of-cover), <code>06 → 14/15</code> (open PO lines feed
 on-order and MRP's scheduled receipts), twins <code>→ 09/10/11/12</code>,
-<code>13 → 14 → 15</code> (events are detected, then the planning engines fill their recommendations; re-running 13
-resets them), and <code>15 → 16</code> (each new MRP run becomes a new plan version).</p>
+<code>13 → 14 → 15 → 17</code> (events are detected, then the planning engines fill their recommendations; re-running 13
+resets them; the scheduler needs the MRP plan), and <code>15/17 → 16</code> (each new engine run becomes a new plan version).</p>
 
 <div class="foot">
-  CoffCoff Agentic Supply Chain · notebook data contracts (00–16) · source <code>mickmickstableawscoff_catalog.gold_opus5</code> · derived <code>mickmickstableawscoff_catalog.monitoring</code>
+  CoffCoff Agentic Supply Chain · notebook data contracts (00–17) · source <code>mickmickstableawscoff_catalog.gold_opus5</code> · derived <code>mickmickstableawscoff_catalog.monitoring</code>
 </div>
 
 </div>

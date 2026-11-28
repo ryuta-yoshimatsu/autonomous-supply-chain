@@ -215,7 +215,7 @@
       <div class="layer l-det">
         <div class="lname">DETECT<small>one cross-twin inbox</small></div>
         <div class="lbody">
-          <div class="node" style="flex:2 1 340px"><span class="st s-g"></span><h5><span class="nb">13</span>Events</h5><span class="t">events</span><span class="m">25 open events: 9 BOTTLENECK · 5 LOW_COVER · 4 FULFILLMENT_RISK (HIGH) · 4 OVERSTOCK · 3 SUPPLIER_RISK (HIGH). Deterministic rebuild; carries <code>recommended_action</code> for the planning engines.</span></div>
+          <div class="node" style="flex:2 1 340px"><span class="st s-g"></span><h5><span class="nb">13</span>Events</h5><span class="t">events</span><span class="m">27 open events: 9 BOTTLENECK · 5 LOW_COVER · 4 FULFILLMENT_RISK (HIGH) · 4 OVERSTOCK · 3 SUPPLIER_RISK (HIGH) · 1 CAPACITY_OVERLOAD (HIGH) · 1 LATE_PRODUCTION (nb 17). Deterministic rebuild; carries <code>recommended_action</code> for the planning engines.</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>SQL Alerts / anomaly jobs</h5><span class="m">route events by owner + severity — to add</span></div>
         </div>
       </div>
@@ -227,7 +227,7 @@
         <div class="lbody">
           <div class="node"><span class="st s-g"></span><h5><span class="nb">14</span>Inventory policy</h5><span class="t">inventory_policy</span><span class="m">split-conformal order-up-to: S* = μ<sub>X</sub> + SS over P = L + R · 22 items (3 PO · 3 PRODUCTION · 16 MRP-dependent) · writes actions onto 9 events</span></div>
           <div class="node"><span class="st s-g"></span><h5><span class="nb">15</span>Time-phased MRP</h5><span class="t">mrp_plan</span><span class="m">13 weekly buckets · multi-level BOM explosion (levels 0–2) · 33 materials · 429 rows · planned order receipts / releases</span></div>
-          <div class="node planned"><span class="st s-r"></span><h5>Finite scheduler</h5><span class="m">setup-matrix changeovers + OR-Tools sequencing</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">17</span>Finite-capacity scheduler</h5><span class="t">production_schedule · capacity_utilisation</span><span class="m">ROASTER + PACKING · setup-matrix changeovers · heuristic (OR-Tools later) · 411 orders · roaster week 10 at 164% of capacity → pulled into week 9, 1 order late</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Distribution &amp; freight-lane optimizer</h5><span class="m">lane / carrier selection over 720 rated offers</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Scenario / what-if engine</h5><span class="m">re-run plans on versioned inputs</span></div>
         </div>
@@ -249,7 +249,7 @@
       <div class="layer l-resp">
         <div class="lname">RESPOND<small>agentic orchestration</small></div>
         <div class="lbody">
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_store_*</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · MRP baseline 2026-11-12 (429 lines) committed as plan of record · previous baseline rejected</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_store_*</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · committed plans of record: MRP baseline 2026-11-28 (SUPPLY, 429 lines) + finite schedule (PRODUCTION, 51 lines) · older baselines superseded / rejected</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Governed agent</h5><span class="t">UC-function tools</span><span class="m">diagnose · run scenario · draft PO expedite / reschedule · cite evidence · proposes draft plans into the store</span></div>
           <div class="node partial"><span class="st s-a"></span><h5>Human-in-the-loop gate</h5><span class="m">enforced in the store: <code>transition_plan()</code> allows approve / commit only by a human, with an append-only audit log · approval UI to build</span></div>
         </div>
@@ -268,7 +268,7 @@
         <ul>
           <li><b>Unity Catalog</b> — governance, lineage, comments on every column</li>
           <li><b>Delta</b> tables · views · metric views</li>
-          <li><b>Serverless jobs</b> — notebooks 00–16</li>
+          <li><b>Serverless jobs</b> — notebooks 00–17</li>
           <li><b>SQL warehouse</b> — Serverless Starter (dashboard, Genie, app)</li>
           <li><b>Databricks Apps</b> — Twin Explorer</li>
           <li><b>Lakebase</b> — project <code>agentic-supply-chain</code>, plan store (1 CU, 5-min auto-suspend)</li>
@@ -411,9 +411,9 @@
         <rect x="878" y="282" width="164" height="48" rx="9" fill="#ece7f6" stroke="#4f3a8a"/>
         <text x="960" y="303" text-anchor="middle" font-weight="700" fill="#33265e">15 · MRP</text>
         <text x="960" y="319" text-anchor="middle" font-size="10" fill="#33265e">13-wk · BOM via nb 09 view</text>
-        <rect x="878" y="380" width="164" height="44" rx="9" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
-        <text x="960" y="399" text-anchor="middle" font-weight="700" fill="#8e2018">scheduler · optimizer</text>
-        <text x="960" y="414" text-anchor="middle" font-size="10" fill="#8e2018">planned</text>
+        <rect x="878" y="380" width="164" height="44" rx="9" fill="#ece7f6" stroke="#4f3a8a"/>
+        <text x="960" y="399" text-anchor="middle" font-weight="700" fill="#33265e">17 · finite scheduler</text>
+        <text x="960" y="414" text-anchor="middle" font-size="10" fill="#33265e">roaster + packing · changeovers</text>
         <text x="620" y="455" text-anchor="middle" font-size="10" fill="#6b4bb0">conformal error sets → safety stock</text>
 
         <!-- consume -->
@@ -525,8 +525,19 @@
         <li>Low-level coded: parents before components; components get gross requirements from parent releases.</li>
         <li>Open purchase orders arrive as dated scheduled receipts in their due week (overdue ones in week 1), from <code>procurement_open_receipts</code>.</li>
         <li>Week 1 matches nb 14's "order now?" decision unless an open PO is due later in the horizon.</li>
-        <li>Infinite capacity — the finite-capacity scheduler is the next build step.</li>
+        <li>Infinite capacity; nb 17 then checks the <code>PRODUCTION</code> orders against roaster and packing capacity.</li>
         <li>Outputs projected on-hand, planned receipts and lead-time-offset releases.</li>
+      </ul>
+    </div>
+    <div class="card c-plan">
+      <h4>Plan — finite-capacity schedule <span class="tag tg">nb 17</span></h4>
+      <p>Schedules MRP's planned production on the ROASTER and PACKING lines within capacity, with sequence-dependent changeovers.</p>
+      <ul>
+        <li>Each weekly MRP receipt is split into typical-size orders (median historical order quantity); each order costs the routing's full <code>CapacityLoadMinutes</code>.</li>
+        <li>Week by week: due orders first, then next week's orders are pulled forward if next week is over capacity; what doesn't fit is late.</li>
+        <li>Setup groups in a week run in the least-changeover order (<code>setupmatrix</code>); decaf goes last because entering it needs a full cleandown.</li>
+        <li>Writes <code>production_schedule</code>, <code>capacity_utilisation</code> and <code>CAPACITY_OVERLOAD</code> / <code>LATE_PRODUCTION</code> events; nb 16 loads it as a <code>PRODUCTION</code> plan version.</li>
+        <li>Heuristic v1: one-way (late production does not re-plan MRP), no holidays, roast → pack linked only at week level. OR-Tools CP-SAT is the upgrade path.</li>
       </ul>
     </div>
     <div class="card c-use">
@@ -544,20 +555,20 @@
       <ul>
         <li>Tables: <code>scenario</code>, <code>plan_version</code>, <code>plan_line</code> (+ planner overrides), <code>plan_transition_log</code> (append-only), <code>event_workflow</code>, plus <code>plan_status</code> / <code>allowed_transition</code>. The agent's tool-call log is added with the agent.</li>
         <li>Lifecycle stored as data; all changes go through <code>transition_plan()</code>, which only lets a human approve, commit, reject or roll back.</li>
-        <li>One committed plan per type; committing supersedes the previous one atomically. Each new MRP run becomes a Baseline version in <code>recommended</code>; older never-approved recommendations move to <code>superseded</code> automatically.</li>
-        <li>Current state: the 2026-11-12 baseline was approved and <code>committed</code> by a planner on 2026-11-28 and is the plan of record; the 2026-10-30 baseline (which counted closed short-shipment residuals as supply) was <code>rejected</code> by a planner.</li>
+        <li>One committed plan per type; committing supersedes the previous one atomically. Each new engine run becomes a Baseline version in <code>recommended</code> (MRP as <code>SUPPLY</code>, the finite schedule as <code>PRODUCTION</code>); older never-approved recommendations of the same type move to <code>superseded</code> automatically.</li>
+        <li>Current state: the 2026-11-28 MRP baseline (<code>SUPPLY</code>) and the first finite schedule (<code>PRODUCTION</code>) were approved and <code>committed</code> by a planner and are the plans of record; the 2026-11-12 baseline is <code>superseded</code> and the 2026-10-30 one (which counted closed short-shipment residuals as supply) was <code>rejected</code>.</li>
       </ul>
     </div>
   </div>
 
   <!-- ================= 4. TABLE INVENTORY ================= -->
   <h2 class="section-title"><span class="num">4</span>Derived Object Inventory</h2>
-  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild, the plan-store mirror added on 2026-11-11, and the 2026-11-12 re-run of the planning chain (nb 03, 06, 13–16) that added dated open-PO receipts.</p>
+  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild, the plan-store mirror added on 2026-11-11, the 2026-11-12 re-run of the planning chain (nb 03, 06, 13–16) that added dated open-PO receipts, and the 2026-11-28 run that added the finite-capacity scheduler (nb 17).</p>
 
   <table>
     <thead><tr><th style="width:26%">Object</th><th style="width:9%">Type</th><th style="width:7%">Built by</th><th class="num" style="width:9%">Rows</th><th>Grain &amp; purpose</th></tr></thead>
     <tbody>
-      <tr><td><code>planning_config</code> / <code>v_resolved_config</code></td><td>table / view</td><td>nb 03</td><td class="num">16</td><td>Key–value policy parameters with scoped overrides.</td></tr>
+      <tr><td><code>planning_config</code> / <code>v_resolved_config</code></td><td>table / view</td><td>nb 03</td><td class="num">18</td><td>Key–value policy parameters with scoped overrides.</td></tr>
       <tr><td><code>demandplan</code></td><td>table</td><td>nb 02</td><td class="num">429</td><td>Current forecast version: material × plant × channel × week (13 weeks).</td></tr>
       <tr><td><code>demand_forecast_accuracy</code></td><td>table</td><td>nb 02</td><td class="num">138</td><td>Backtest accuracy per series and forecast version (33 series in the current version; WMAPE, MAE, bias, PI coverage).</td></tr>
       <tr><td><code>demand_forecast_error_sets</code></td><td>table</td><td>nb 02</td><td class="num">23,166</td><td>Cumulative h-step forecast errors for conformal calibration.</td></tr>
@@ -570,14 +581,16 @@
       <tr><td><code>v_network_nodes</code> / <code>v_network_edges</code></td><td>view</td><td>nb 09</td><td class="num">102 / 199</td><td>Typed twin-network graph for the app.</td></tr>
       <tr><td><code>v_material_bom_edges</code></td><td>view</td><td>nb 09</td><td class="num">—</td><td>Planning-grade BOM read by MRP.</td></tr>
       <tr><td><code>*_metrics</code> (5)</td><td>metric view</td><td>nb 10</td><td class="num">—</td><td>Governed KPI definitions per twin.</td></tr>
-      <tr><td><code>events</code></td><td>table</td><td>nb 13 (+14)</td><td class="num">25</td><td>Cross-twin abnormalities with severity, owner and recommended action.</td></tr>
+      <tr><td><code>events</code></td><td>table</td><td>nb 13 (+14, 17)</td><td class="num">27</td><td>Cross-twin abnormalities with severity, owner and recommended action.</td></tr>
       <tr><td><code>inventory_policy</code></td><td>table</td><td>nb 14</td><td class="num">22</td><td>Safety stock, order-up-to level, suggested order qty per item.</td></tr>
       <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 15</td><td class="num">429</td><td>Material × week scheduled receipts, projected on-hand, planned receipts and releases.</td></tr>
-      <tr><td><code>plan_store_plan_version</code> / <code>_plan_line</code></td><td>table</td><td>nb 16</td><td class="num">2 / 858</td><td>Mirror of Lakebase plan versions and their time-phased lines (current MRP baseline <code>committed</code>, previous one <code>rejected</code>).</td></tr>
-      <tr><td><code>plan_store_scenario</code> / <code>_plan_transition_log</code></td><td>table</td><td>nb 16</td><td class="num">1 / 3</td><td>What-if scenarios (Baseline) and the append-only approval / status audit trail.</td></tr>
-      <tr><td><code>plan_store_event_workflow</code></td><td>table</td><td>nb 16</td><td class="num">25</td><td>Mutable status / owner per event.</td></tr>
+      <tr><td><code>production_schedule</code></td><td>table</td><td>nb 17</td><td class="num">411</td><td>One row per production order on ROASTER / PACKING: sequence, changeover, start / finish, lateness.</td></tr>
+      <tr><td><code>capacity_utilisation</code></td><td>table</td><td>nb 17</td><td class="num">26</td><td>Work centre × week: required (MRP) vs scheduled load, changeovers, late orders.</td></tr>
+      <tr><td><code>plan_store_plan_version</code> / <code>_plan_line</code></td><td>table</td><td>nb 16</td><td class="num">4 / 1,338</td><td>Mirror of Lakebase plan versions and their time-phased lines (SUPPLY: one <code>committed</code>, one <code>superseded</code>, one <code>rejected</code>; PRODUCTION: one <code>committed</code>).</td></tr>
+      <tr><td><code>plan_store_scenario</code> / <code>_plan_transition_log</code></td><td>table</td><td>nb 16</td><td class="num">1 / 12</td><td>What-if scenarios (Baseline) and the append-only approval / status audit trail.</td></tr>
+      <tr><td><code>plan_store_event_workflow</code></td><td>table</td><td>nb 16</td><td class="num">27</td><td>Mutable status / owner per event.</td></tr>
       <tr><td><code>plan_store_plan_status</code> / <code>_allowed_transition</code></td><td>table</td><td>nb 16</td><td class="num">8 / 14</td><td>The plan lifecycle as data, incl. which moves require a human.</td></tr>
-      <tr><td><code>v_plan_versions</code> / <code>v_plan_of_record</code></td><td>view</td><td>nb 16</td><td class="num">2 / 429</td><td>Plan versions with last transition; the committed plan's lines with overrides applied.</td></tr>
+      <tr><td><code>v_plan_versions</code> / <code>v_plan_of_record</code></td><td>view</td><td>nb 16</td><td class="num">4 / 480</td><td>Plan versions with last transition; the committed lines per plan type with overrides applied.</td></tr>
     </tbody>
   </table>
 
@@ -589,10 +602,10 @@
     <div class="card c-resp">
       <h4>Components to build <span class="tag tr">planned</span></h4>
       <ul>
-        <li><b>Finite-capacity scheduler (next)</b> — schedule MRP's planned production on ROASTER / PACKING within work-centre capacity and setup-matrix changeovers (heuristic, then OR-Tools); writes weekly utilisation, capacity-overload events and a capacity-feasible plan version.</li>
-        <li><b>Governed agent</b> — UC-function tools (diagnose, simulate, draft actions), every call logged, human approval before commit.</li>
+        <li><b>Governed agent (next)</b> — UC-function tools (diagnose, simulate, draft actions), every call logged, human approval before commit.</li>
         <li><b>Scenario re-run engine &amp; approval UI</b> — apply a scenario's assumptions, re-run nb 14 / 15 into a new plan version, compare versions, and approve / commit from the Twin Explorer.</li>
         <li><b>Distribution &amp; freight-lane optimizer</b> — carrier / lane selection over the rated lane offers.</li>
+        <li><b>Scheduler upgrades</b> — OR-Tools CP-SAT optimiser, factory-calendar holidays, roast → pack precedence per order, and feeding late production back into MRP.</li>
         <li><b>SQL Alerts / anomaly jobs</b> — route events to owners; schedule the refresh as a recurring job.</li>
       </ul>
     </div>

@@ -49,7 +49,7 @@ Copy this checklist and track progress:
 - [x] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
 - [x] Step 5: KPI / control tower / twin views (metric views + AI/BI dashboard + Genie + network app)
 - [~] Step 6: Events + alerts (events table DONE; alert routing next)
-- [~] Step 7: Planning engines (inventory policy + MRP DONE; production scheduling [blocked] / distribution next)
+- [~] Step 7: Planning engines (inventory policy + MRP + finite production scheduling DONE; distribution next)
 - [x] Step 8: Plan-of-record + scenario store (Lakebase; scenario re-run engine + approval UI next)
 - [ ] Step 9: Agentic orchestration
 ```
@@ -240,15 +240,34 @@ no stock/policy) lot-for-lot to demand, **components** lot-for-lot to safety; le
 beans net once). **Consistency:** **week 1 of the MRP plan equals nb 14's "order now?" decision** (verified: both
 0 for the overstocked roasted-500g), and the 13-week sum is the horizon requirement — so `14` and `15` agree.
 **Key point:** the order-up-to stays lead-time-sized; the horizon is covered by *re-applying* the short policy per
-week, not by targeting 13 weeks of stock. v1 caveats: **infinite capacity** (finite scheduling next, blocked on a
-routing master); **open purchase orders are dated scheduled receipts** (`monitoring.procurement_open_receipts`
+week, not by targeting 13 weeks of stock. v1 caveats: **infinite capacity** (nb 17 then schedules the production orders
+against line capacity); **open purchase orders are dated scheduled receipts** (`monitoring.procurement_open_receipts`
 from nb 06 — one row per PO line the source has not closed, `IsDelivered = false`; placed in its due week, overdue
 → week 1; lines closed short are `short_closed_qty`, not supply), so week 1 equals nb 14 unless an open PO is due
 later in the horizon; open *production* orders still fold into week 1 (none in data); **UOM**
 normalized within a family (cross-family flagged `uom_mismatch` — e.g. milk ML vs stock L). **Known limitation:**
 mixed-demand items (green beans, sold *and* roasted) still share physical stock across `14` (independent) and `15`
 (dependent, lot-for-lot to nb 14 safety) — reconcile in **S&OP/IBP**. `# TODO — EXTEND`:
-capacity checks, pegging, lot-sizing policies.
+pegging, lot-sizing policies.
+
+**Finite-capacity production schedule — DONE (heuristic v1).** `notebooks/17_production_schedule.ipynb` →
+`monitoring.production_schedule` (one row per order) + `monitoring.capacity_utilisation` (work centre × week) +
+`CAPACITY_OVERLOAD` / `LATE_PRODUCTION` events (deterministic `event_id`, replaced each run). Scope = the work centres
+in widget `work_centres` (default `ROASTER,PACKING`). Each weekly MRP `planned_order_receipt` for a routed material is
+split into `ceil(qty / typical order size)` equal orders (typical size = median historical
+`productionorders.PlannedQuantity_PSMNG`); each order costs the routing's full `CapacityLoadMinutes` ×
+`OccupiedCapacityCount` (**quantity-invariant** — never scale it per unit). Window: due = MRP receipt week, release =
+`due − lead_time_weeks` (≥ 1). Capacity per week = `sched_working_days_per_week` × `EffectiveDailyCapacityMinutes` ×
+`sched_max_utilisation` (both in `planning_config`). Heuristic, forward week by week: load orders due now or overdue
+(earliest due first); if next week's required load exceeds capacity, pull its orders forward (setup groups already
+running first); leftovers roll over and become late. Within a week, setup groups run in the minimum-changeover
+permutation from the previous week's end state (`setupmatrix` minutes × `AZNOR`, line-wide; a missing pair costs the
+work centre's worst transition). Effective minutes map proportionally onto the Mon–Fri shift for start/finish
+timestamps. nb 16 loads the schedule as a `PRODUCTION` plan version. Current run: 411 orders; roaster week 10 needs
+164% of capacity, the scheduler pulls work into week 9 and 1 bulk order is 3 days late; packing peaks at 13%.
+v1 limits: one-way (late production doesn't re-plan MRP components), no factory-calendar holidays, roast → pack
+precedence only at week level, café stations not scheduled. `# TODO — EXTEND`: OR-Tools CP-SAT, holidays,
+order-level precedence, closing the loop into MRP.
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state, mirrored to
@@ -267,13 +286,14 @@ when a new run lands.
 **All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
 validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`**, supersedes the previous
 plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
-Each run loads the latest `monitoring.mrp_plan` run as a Baseline `SUPPLY` version → `recommended` (keyed on the MRP
+Each run loads the latest `monitoring.mrp_plan` run as a Baseline `SUPPLY` version and the latest
+`monitoring.production_schedule` (nb 17) as a `PRODUCTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
 to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
 applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
-`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15`. Current state: the 2026-11-12
-MRP baseline is the committed plan of record (approved + committed by a planner 2026-11-28); the 2026-10-30 baseline
-was rejected. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
+`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15` and `17`. Current state: the 2026-11-28
+MRP baseline (`SUPPLY`) and the first finite schedule (`PRODUCTION`) are the committed plans of record (approved +
+committed by a planner 2026-11-28); the 2026-11-12 baseline is superseded and the 2026-10-30 one was rejected. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
 instead of the snapshot mirror.
 
