@@ -345,12 +345,13 @@
     <div class="box out"><span class="lbl">Outputs</span>
       <span class="chip l">Lakebase plan_store<span class="info" tabindex="0">i<span class="tip"><b>The store itself (Postgres, mutable):</b> <code>plan_version</code> (one row per plan + status), <code>plan_line</code> (item × week numbers + planner overrides), <code>scenario</code>, <code>plan_transition_log</code> (audit trail), <code>plan_status</code> / <code>allowed_transition</code> (the approval rules as data), <code>event_workflow</code> (owner / status per event, survives the events rebuild), and the function <code>transition_plan()</code> — the only way to change a plan's status.</span></span></span>
       <span class="chip m">plan_store_* (Delta copy)<span class="info" tabindex="0">i<span class="tip">The same 7 tables copied to <code>monitoring</code> each run so the dashboard, Genie and UC queries can read them. Can be replaced by registering the Lakebase database as a Unity Catalog catalog (needs <code>CREATE CATALOG</code> on the metastore).</span></span></span>
-      <span class="chip m">v_plan_versions / v_plan_of_record<span class="info" tabindex="0">i<span class="tip"><code>v_plan_versions</code>: every plan with its latest status change. <code>v_plan_of_record</code>: the committed plan's lines with planner overrides applied (empty until a plan is committed).</span></span></span></div>
+      <span class="chip m">v_plan_versions / v_plan_of_record<span class="info" tabindex="0">i<span class="tip"><code>v_plan_versions</code>: every plan with its latest status change. <code>v_plan_of_record</code>: the committed plan's lines with planner overrides applied.</span></span></span></div>
   </div>
-  <p class="note">Approval is deliberately manual: the baseline plan stays <code>recommended</code> until a planner
+  <p class="note">Approval is deliberately manual: each new MRP run stays <code>recommended</code> until a planner
   approves and commits it, after which <code>v_plan_of_record</code> shows the committed lines (planner overrides applied).
   Human edits to <code>event_workflow</code> survive the rebuild of <code>monitoring.events</code>. Current state: the
-  2026-11-12 MRP baseline (with dated open-PO receipts) is <code>recommended</code>; the earlier 2026-10-30 baseline,
+  2026-11-12 MRP baseline (with dated open-PO receipts) was approved and <code>committed</code> by a planner on
+  2026-11-28 and is the plan of record; the earlier 2026-10-30 baseline,
   which counted closed short-shipment residuals as supply, was <code>rejected</code> by a planner.</p>
 </div>
 

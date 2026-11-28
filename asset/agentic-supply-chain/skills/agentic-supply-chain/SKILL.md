@@ -271,7 +271,9 @@ Each run loads the latest `monitoring.mrp_plan` run as a Baseline `SUPPLY` versi
 `refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
 to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
 applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
-`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
+`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15`. Current state: the 2026-11-12
+MRP baseline is the committed plan of record (approved + committed by a planner 2026-11-28); the 2026-10-30 baseline
+was rejected. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
 instead of the snapshot mirror.
 

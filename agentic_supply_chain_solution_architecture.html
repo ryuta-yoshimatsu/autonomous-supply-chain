@@ -249,7 +249,7 @@
       <div class="layer l-resp">
         <div class="lname">RESPOND<small>agentic orchestration</small></div>
         <div class="lbody">
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_store_*</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · MRP baseline 2026-11-12 (429 lines) recommended, awaiting approval · previous baseline rejected</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_store_*</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · MRP baseline 2026-11-12 (429 lines) committed as plan of record · previous baseline rejected</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Governed agent</h5><span class="t">UC-function tools</span><span class="m">diagnose · run scenario · draft PO expedite / reschedule · cite evidence · proposes draft plans into the store</span></div>
           <div class="node partial"><span class="st s-a"></span><h5>Human-in-the-loop gate</h5><span class="m">enforced in the store: <code>transition_plan()</code> allows approve / commit only by a human, with an append-only audit log · approval UI to build</span></div>
         </div>
@@ -545,7 +545,7 @@
         <li>Tables: <code>scenario</code>, <code>plan_version</code>, <code>plan_line</code> (+ planner overrides), <code>plan_transition_log</code> (append-only), <code>event_workflow</code>, plus <code>plan_status</code> / <code>allowed_transition</code>. The agent's tool-call log is added with the agent.</li>
         <li>Lifecycle stored as data; all changes go through <code>transition_plan()</code>, which only lets a human approve, commit, reject or roll back.</li>
         <li>One committed plan per type; committing supersedes the previous one atomically. Each new MRP run becomes a Baseline version in <code>recommended</code>; older never-approved recommendations move to <code>superseded</code> automatically.</li>
-        <li>Current state: the 2026-11-12 baseline is <code>recommended</code>; the 2026-10-30 baseline (which counted closed short-shipment residuals as supply) was <code>rejected</code> by a planner.</li>
+        <li>Current state: the 2026-11-12 baseline was approved and <code>committed</code> by a planner on 2026-11-28 and is the plan of record; the 2026-10-30 baseline (which counted closed short-shipment residuals as supply) was <code>rejected</code> by a planner.</li>
       </ul>
     </div>
   </div>
@@ -573,11 +573,11 @@
       <tr><td><code>events</code></td><td>table</td><td>nb 13 (+14)</td><td class="num">25</td><td>Cross-twin abnormalities with severity, owner and recommended action.</td></tr>
       <tr><td><code>inventory_policy</code></td><td>table</td><td>nb 14</td><td class="num">22</td><td>Safety stock, order-up-to level, suggested order qty per item.</td></tr>
       <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 15</td><td class="num">429</td><td>Material × week scheduled receipts, projected on-hand, planned receipts and releases.</td></tr>
-      <tr><td><code>plan_store_plan_version</code> / <code>_plan_line</code></td><td>table</td><td>nb 16</td><td class="num">2 / 858</td><td>Mirror of Lakebase plan versions and their time-phased lines (current MRP baseline <code>recommended</code>, previous one <code>rejected</code>).</td></tr>
+      <tr><td><code>plan_store_plan_version</code> / <code>_plan_line</code></td><td>table</td><td>nb 16</td><td class="num">2 / 858</td><td>Mirror of Lakebase plan versions and their time-phased lines (current MRP baseline <code>committed</code>, previous one <code>rejected</code>).</td></tr>
       <tr><td><code>plan_store_scenario</code> / <code>_plan_transition_log</code></td><td>table</td><td>nb 16</td><td class="num">1 / 3</td><td>What-if scenarios (Baseline) and the append-only approval / status audit trail.</td></tr>
       <tr><td><code>plan_store_event_workflow</code></td><td>table</td><td>nb 16</td><td class="num">25</td><td>Mutable status / owner per event.</td></tr>
       <tr><td><code>plan_store_plan_status</code> / <code>_allowed_transition</code></td><td>table</td><td>nb 16</td><td class="num">8 / 14</td><td>The plan lifecycle as data, incl. which moves require a human.</td></tr>
-      <tr><td><code>v_plan_versions</code> / <code>v_plan_of_record</code></td><td>view</td><td>nb 16</td><td class="num">2 / 0</td><td>Plan versions with last transition; committed lines with overrides applied (empty until a plan is committed).</td></tr>
+      <tr><td><code>v_plan_versions</code> / <code>v_plan_of_record</code></td><td>view</td><td>nb 16</td><td class="num">2 / 429</td><td>Plan versions with last transition; the committed plan's lines with overrides applied.</td></tr>
     </tbody>
   </table>
 
