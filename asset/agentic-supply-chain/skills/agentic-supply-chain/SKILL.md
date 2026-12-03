@@ -49,7 +49,7 @@ Copy this checklist and track progress:
 - [x] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
 - [x] Step 5: KPI / control tower / twin views (metric views + AI/BI dashboard + Genie + network app)
 - [~] Step 6: Events + alerts (events table DONE; alert routing next)
-- [~] Step 7: Planning engines (inventory policy + MRP + finite production scheduling DONE; distribution next)
+- [~] Step 7: Planning engines (inventory policy + MRP + finite production scheduling + capacity pass / PO messages DONE; distribution next)
 - [x] Step 8: Plan-of-record + scenario store (Lakebase; scenario re-run engine + approval UI next)
 - [ ] Step 9: Agentic orchestration
 ```
@@ -200,7 +200,8 @@ entity's twin rows via `backend.node_drilldown`).
 > the twins — so its parameters exist before any detection notebook consumes them; the `cfg(...)`
 > fallback remains only as a safety net. Data-derived params (lead time, demand stats) stay
 > in the twins and are **not** duplicated here. The planning engine reads its parameters
-> (`service_level`, `review_period_days`, MOQ, costs, ...) from the same table.
+> (`service_level`, `review_period_days`, MOQ, costs, ...) from the same table. nb 03 also creates
+> `supplier_constraint_overrides` (supplier limits; never overwritten, demo rows inserted only when missing).
 
 ### Step 7 — Planning engines
 Inventory policy → MRP → finite production scheduling → distribution planning → scenarios.
@@ -256,18 +257,46 @@ pegging, lot-sizing policies.
 in widget `work_centres` (default `ROASTER,PACKING`). Each weekly MRP `planned_order_receipt` for a routed material is
 split into `ceil(qty / typical order size)` equal orders (typical size = median historical
 `productionorders.PlannedQuantity_PSMNG`); each order costs the routing's full `CapacityLoadMinutes` ×
-`OccupiedCapacityCount` (**quantity-invariant** — never scale it per unit). Window: due = MRP receipt week, release =
-`due − lead_time_weeks` (≥ 1). Capacity per week = `sched_working_days_per_week` × `EffectiveDailyCapacityMinutes` ×
-`sched_max_utilisation` (both in `planning_config`). Heuristic, forward week by week: load orders due now or overdue
-(earliest due first); if next week's required load exceeds capacity, pull its orders forward (setup groups already
+`OccupiedCapacityCount` (**quantity-invariant** — never scale it per unit). Window: MRP receipts are available at the
+**start** of their week, so due = MRP receipt week − 1 (receipts needed in week 1 are due in week 1, flagged
+`mrp_past_due`); earliest start = min(receipt week − `lead_time_weeks`, due − `sched_max_pull_forward_weeks`) (≥ 1).
+Capacity per week = `sched_working_days_per_week` × `EffectiveDailyCapacityMinutes` × `sched_max_utilisation` (all in
+`planning_config`). Heuristic, forward week by week: load orders due now or overdue (earliest due first); if any of the
+next `sched_max_pull_forward_weeks` weeks needs more than capacity, pull its orders forward (setup groups already
 running first); leftovers roll over and become late. Within a week, setup groups run in the minimum-changeover
 permutation from the previous week's end state (`setupmatrix` minutes × `AZNOR`, line-wide; a missing pair costs the
 work centre's worst transition). Effective minutes map proportionally onto the Mon–Fri shift for start/finish
-timestamps. nb 16 loads the schedule as a `PRODUCTION` plan version. Current run: 411 orders; roaster week 10 needs
-164% of capacity, the scheduler pulls work into week 9 and 1 bulk order is 3 days late; packing peaks at 13%.
-v1 limits: one-way (late production doesn't re-plan MRP components), no factory-calendar holidays, roast → pack
-precedence only at week level, café stations not scheduled. `# TODO — EXTEND`: OR-Tools CP-SAT, holidays,
-order-level precedence, closing the loop into MRP.
+timestamps. nb 16 loads the schedule as a `PRODUCTION` plan version. Current run: 411 orders; the roast due in week 9
+needs 164% of capacity, the scheduler pulls 26 orders into week 8 (90% loaded) and nothing is late; packing peaks at
+13%. v1 limits: no factory-calendar holidays, roast → pack precedence only at week level, café stations not scheduled.
+`# TODO — EXTEND`: OR-Tools CP-SAT, holidays, order-level precedence.
+
+**MRP capacity pass + PO messages + supplier constraints — DONE (report v1).** Closes the loop from the schedule back
+to purchasing. `notebooks/06_procurement_twin.ipynb` also writes `monitoring.supplier_constraints` (supplier ×
+material: lead time avg / P80 and `unit_price` from `vendorperformance`, `is_active`, plus `weekly_capacity` /
+`min_order_qty` / `order_multiple` joined from **`monitoring.supplier_constraint_overrides`** (created by nb 03, never
+overwritten; plant-specific row beats an all-plants row; no row = unconstrained; override keys that match no supplier ×
+material are printed as warnings). No such master exists in gold, so nb 03 inserts **demo seed** rows for the bean and
+bag/label suppliers only when missing (`source = 'demo_seed'`, `is_synthetic`; widget `seed_demo_supplier_overrides`) —
+replace them with real master data (e.g. SAP EINE `NORBM` / `MINBM` / `BSTRF`). No engine code references specific
+supplier or material ids. `15_mrp` with widget `capacity_pass=true` (run after `17`) writes
+`monitoring.mrp_plan_feasible`: routed materials are **fixed to the finite schedule** (start week consumes components,
+receipt at the start of the next week), components re-netted, and purchased materials **sourced against
+`supplier_constraints`** — cheapest active supplier that can deliver on time with capacity left, MOQ / multiple
+rounding, split across suppliers when one is full, else earlier, else late (`shortage_qty`). It then writes
+`monitoring.po_actions`: open PO lines pegged FIFO to the week they are really needed → `EXPEDITE` / `DEFER` (beyond
+`po_reschedule_tolerance_weeks`) / `CANCEL_REVIEW` / `OK`, and supplier-allocated planned purchases →
+`RELEASE_NOW` / `NEW_PO` / `LATE_SUPPLY` (`is_split`, `changed_by_capacity` vs the unconstrained plan), plus
+`PO_RESCHEDULE` (per supplier, owner Buyer) and `MATERIAL_SHORTAGE` events. Recommendations only — nothing is sent to
+suppliers. nb 16 loads `mrp_plan_feasible` as the `SUPPLY` version (engine `nb15_capacity_pass`) when it was built on
+the current MRP run. Current run: 7 DEFER + 1 CANCEL_REVIEW on open PO lines (bags, cups, lids, labels), 52 NEW_PO,
+3 RELEASE_NOW and 2 LATE_SUPPLY (milk needed in week 1); 5 shortages, all already past due at plan start. v1 limits:
+shortages are reported, not re-scheduled (no iteration back into nb 17); supplier limits are demo seed values.
+**Input-change test (2026-12-03, scratch schema `monitoring_stress`):** retail-500g demand ×3, one bag PO slipped from
+week 2 to week 10, Bagworks capacity cut to 1,000/week via the overrides table, roaster at 60% → bag POs flipped from
+DEFER / CANCEL_REVIEW to EXPEDITE / OK, 22 LATE_SUPPLY planned purchases (bags limited to 1,000/week after the 6-week
+lead time), roaster orders late / unscheduled, and shortages raised for roast, bags and labels.
+Run order: `15 → 17 → 15 (capacity_pass=true) → 16`.
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state, mirrored to
@@ -286,14 +315,16 @@ when a new run lands.
 **All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
 validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`**, supersedes the previous
 plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
-Each run loads the latest `monitoring.mrp_plan` run as a Baseline `SUPPLY` version and the latest
+Each run loads the latest MRP run as a Baseline `SUPPLY` version (`monitoring.mrp_plan_feasible` from the capacity
+pass when it is built on the current `mrp_plan` run, else `mrp_plan`) and the latest
 `monitoring.production_schedule` (nb 17) as a `PRODUCTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
 to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
 applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
 `CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15` and `17`. Current state: the 2026-11-28
 MRP baseline (`SUPPLY`) and the first finite schedule (`PRODUCTION`) are the committed plans of record (approved +
-committed by a planner 2026-11-28); the 2026-11-12 baseline is superseded and the 2026-10-30 one was rejected. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
+committed by a planner 2026-11-28); the 2026-11-12 baseline is superseded and the 2026-10-30 one was rejected. The
+2026-12-03 capacity-feasible `SUPPLY` plan and the re-run `PRODUCTION` schedule are `recommended`, awaiting a planner. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
 instead of the snapshot mirror.
 
