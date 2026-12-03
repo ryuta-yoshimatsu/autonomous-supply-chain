@@ -282,7 +282,7 @@
         <span class="psep">→</span>
         <div class="pstep"><span class="pdot" style="background:var(--green)"></span><span class="pn">4</span><span class="ptxt">Production scheduling</span><span class="psub"><strong>Built (nb 17, heuristic):</strong> sequence MRP's production orders against finite work-centre capacity (ROASTER, PACKING) with setup-matrix changeovers.</span></div>
         <span class="psep">→</span>
-        <div class="pstep"><span class="pdot" style="background:var(--amber)"></span><span class="pn">5</span><span class="ptxt">Distribution planning</span><span class="psub">Replenish the outlets from the central roastery to meet local demand.</span></div>
+        <div class="pstep"><span class="pdot" style="background:var(--green)"></span><span class="pn">5</span><span class="ptxt">Distribution planning</span><span class="psub"><strong>Built (nb 18, heuristic):</strong> plan shipments to the wholesale sites within weekly carrier capacity (ship earlier, faster carrier, or late) and feed the ship weeks back into MRP demand.</span></div>
         <span class="psep">→</span>
         <div class="pstep"><span class="pdot" style="background:var(--amber)"></span><span class="pn">6</span><span class="ptxt">S&amp;OP / IBP</span><span class="psub">Reconcile demand vs constrained supply vs finance — needed because the pipeline is sequential &amp; capacity-constrained — then commit the approved plan-of-record.</span></div>
       </div>
@@ -377,7 +377,7 @@
         <td><span class="cap">Distribution planning</span></td>
         <td>Replenish outlets from the central roastery</td>
         <td>Outlet network, outlet-level demand, transport</td>
-        <td class="status s-amber">🟡 <code>outbounddeliveries</code> now cover <strong>99% of shipped (wholesale) order lines</strong>; shipments, transport requirements and <strong>720 rated freight lanes to 40 wholesale destinations</strong> feed the distribution twin (actual transit, freight cost, window feasibility, transport-risk flag);<br><span style="font-weight:400;color:var(--muted)">still need an outlet / DC network (one plant only) + the freight-lane optimizer. Service rates (on-time / in-full / OTIF) are line-level (fill rate is qty-weighted)</span></td>
+        <td class="status s-green">✅ <strong>Distribution plan built</strong> (nb <code>18</code>, heuristic): the shipped-channel forecast split by site, booked on each site's usual carrier within weekly kg capacity (governed <code>carrier_capacity_overrides</code>; demo values), falling back to shipping earlier, a faster carrier, or late → <code>distribution_plan</code>, <code>carrier_load</code>, <code>distribution_requirements</code> (the ship weeks MRP uses as finished-goods demand), a fair-share <code>deployment_plan</code> after the capacity pass, and a <code>DISTRIBUTION</code> plan version. <code>outbounddeliveries</code> cover <strong>99% of shipped (wholesale) order lines</strong>; shipments, transport requirements and <strong>720 rated freight lanes to 40 wholesale destinations</strong> feed the twin and the plan;<br><span style="font-weight:400;color:var(--muted)">still need an outlet / DC network (one plant only) and a cost-optimal lane assignment; shortfalls are reported, not re-planned. Service rates (on-time / in-full / OTIF) are line-level (fill rate is qty-weighted)</span></td>
       </tr>
       <tr>
         <td><span class="cap">S&amp;OP / IBP</span></td>
@@ -510,7 +510,7 @@
       <span class="lbl">Blocks</span>
       <p>Freight-lane optimization, carrier selection, transport cost-to-serve modelling.</p>
       <span class="lbl">How we fill it</span>
-      <p class="fill">Transport actuals are live in the twin and lane rates are in the source; next build freight-lane rate benchmarking and a transport/distribution planning engine.</p>
+      <p class="fill">Transport actuals are live in the twin; the distribution plan (nb 18) uses the lanes, transit days and rates to book carriers within weekly capacity. Carrier capacity is not in the source, so it lives in the governed <code>carrier_capacity_overrides</code> table (demo values). Next: cost-optimal lane assignment and rate benchmarking.</p>
     </div>
 
     <div class="gap-card done">

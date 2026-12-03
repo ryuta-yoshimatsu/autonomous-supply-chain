@@ -77,7 +77,7 @@ asset/agentic-supply-chain/
     00_setup_monitoring_schema.ipynb
     01_source_mapping_and_readiness_assessment.ipynb
     02_generate_demand_forecast.ipynb
-    03_planning_config.ipynb           (monitoring.planning_config - single source of tunable params + supplier_constraint_overrides; run BEFORE the twins)
+    03_planning_config.ipynb           (monitoring.planning_config - single source of tunable params + supplier_constraint_overrides + carrier_capacity_overrides; run BEFORE the twins)
     04_demand_twin.ipynb
     05_inventory_twin.ipynb
     06_procurement_twin.ipynb          (also monitoring.supplier_constraints - lead time, price from history + capacity / MOQ / multiple from supplier_constraint_overrides)
@@ -89,9 +89,10 @@ asset/agentic-supply-chain/
     12_genie_space.ipynb               (Genie Space over the twin tables)
     13_events.ipynb                    (monitoring.events - cross-twin detection layer)
     14_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; writes recommended_action onto events)
-    15_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: applies nb 14 order-up-to per week + multi-level BOM explosion -> planned orders; capacity_pass=true after 17 -> mrp_plan_feasible + po_actions PO messages, PO_RESCHEDULE / MATERIAL_SHORTAGE events)
-    16_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION plans, human-gated lifecycle, audit log; mirrored to monitoring.plan_store_*; run after 15 -> 17 -> 15 capacity pass)
+    15_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: applies nb 14 order-up-to per week + multi-level BOM explosion -> planned orders; shipped finished goods planned for nb 18's ship weeks; capacity_pass=true after 17 -> mrp_plan_feasible + po_actions PO messages, PO_RESCHEDULE / MATERIAL_SHORTAGE events)
+    16_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION / DISTRIBUTION plans, human-gated lifecycle, audit log; mirrored to monitoring.plan_store_*; run after 18 plan -> 15 -> 17 -> 15 capacity pass -> 18 deploy)
     17_production_schedule.ipynb       (finite-capacity scheduler for ROASTER / PACKING: monitoring.production_schedule + capacity_utilisation, CAPACITY_OVERLOAD / LATE_PRODUCTION events)
+    18_distribution_plan.ipynb         (mode=plan before 15: shipments to sites within weekly carrier capacity -> distribution_plan + carrier_load + distribution_requirements, CARRIER_OVERLOAD / LATE_DELIVERY events; mode=deploy after the capacity pass: fair-share deployment_plan, ALLOCATION_SHORTFALL events)
     ... (per-stage notebooks added incrementally)
     (02 also emits monitoring.demand_forecast_error_sets - conformal calibration for 14)
   apps/

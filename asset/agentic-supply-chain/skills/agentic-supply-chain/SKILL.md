@@ -49,7 +49,7 @@ Copy this checklist and track progress:
 - [x] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
 - [x] Step 5: KPI / control tower / twin views (metric views + AI/BI dashboard + Genie + network app)
 - [~] Step 6: Events + alerts (events table DONE; alert routing next)
-- [~] Step 7: Planning engines (inventory policy + MRP + finite production scheduling + capacity pass / PO messages DONE; distribution next)
+- [x] Step 7: Planning engines (inventory policy + MRP + finite production scheduling + capacity pass / PO messages + distribution plan / deployment DONE; scenario re-run engine with Step 8)
 - [x] Step 8: Plan-of-record + scenario store (Lakebase; scenario re-run engine + approval UI next)
 - [ ] Step 9: Agentic orchestration
 ```
@@ -201,7 +201,8 @@ entity's twin rows via `backend.node_drilldown`).
 > fallback remains only as a safety net. Data-derived params (lead time, demand stats) stay
 > in the twins and are **not** duplicated here. The planning engine reads its parameters
 > (`service_level`, `review_period_days`, MOQ, costs, ...) from the same table. nb 03 also creates
-> `supplier_constraint_overrides` (supplier limits; never overwritten, demo rows inserted only when missing).
+> `supplier_constraint_overrides` (supplier limits) and `carrier_capacity_overrides` (weekly kg per carrier); both
+> are never overwritten, demo rows inserted only when missing.
 
 ### Step 7 — Planning engines
 Inventory policy → MRP → finite production scheduling → distribution planning → scenarios.
@@ -296,7 +297,32 @@ shortages are reported, not re-scheduled (no iteration back into nb 17); supplie
 week 2 to week 10, Bagworks capacity cut to 1,000/week via the overrides table, roaster at 60% → bag POs flipped from
 DEFER / CANCEL_REVIEW to EXPEDITE / OK, 22 LATE_SUPPLY planned purchases (bags limited to 1,000/week after the 6-week
 lead time), roaster orders late / unscheduled, and shortages raised for roast, bags and labels.
-Run order: `15 → 17 → 15 (capacity_pass=true) → 16`.
+
+**Distribution plan + deployment — DONE (heuristic v1).** `notebooks/18_distribution_plan.ipynb`, run twice.
+`mode=plan` (before `15`): the shipped-channel forecast (widget `ship_channel`, default `20`) is split per site × service
+level by historical share (`outbounddeliveries` ⋈ `transportrequirements`, last `history_days`), converted to kg (weight per
+unit from the same history) and booked week by week on the site's usual carrier against weekly capacity from
+**`monitoring.carrier_capacity_overrides`** (nb 03; carrier capacity is not in gold, so demo seed rows, flagged
+`demo_seed`). Lanes, transit days and rates come from `freightlanes` (valid at plan start). When a carrier is full:
+ship up to `dist_max_pull_forward_weeks` earlier on the same carrier → switch to a lane carrier that is as fast or
+faster, cheapest first (never downgrade) → late in the next week → `UNSHIPPED` at the horizon end. Writes
+`monitoring.distribution_plan` (status `ON_PLAN` / `PULLED_EARLY` / `CARRIER_SWITCH` / `LATE` / `UNSHIPPED`, freight cost),
+`monitoring.carrier_load` (carrier × week) and `monitoring.distribution_requirements` (material × plant × week:
+forecast vs planned ship qty, tagged with the forecast `demand_refresh_id`), plus `CARRIER_OVERLOAD` / `LATE_DELIVERY`
+events. **Propagation:** `15` moves finished-goods demand by `planned_ship_qty − forecast_ship_qty` when
+`demand_refresh_id` matches the current forecast (else prints "stale" and plans on the forecast) and records
+`distribution_refresh_id` on `mrp_plan(_feasible)`; production (`17`) and PO messages (capacity pass) follow from that.
+`mode=deploy` (after the capacity pass; asserts it was built on this distribution run): fill rate per week = 1 − new
+shortage that week ÷ planned shipments, applied fair-share to every site → `monitoring.deployment_plan` +
+`ALLOCATION_SHORTFALL` events. nb 16 loads it as a `DISTRIBUTION` plan version. Current run: the standard carrier is
+needed at 104–107% of its 450 kg every week; earlier weeks are equally full, so 333 kg moves to express (£482 extra
+freight); nothing late, so production and POs are unchanged; deployment fills 100%. **Input-change test (2026-12-03,
+scratch):** standard 450 → 300 kg, express 220 → 180 kg → 3,574 kg late and 2,065 kg unshipped (3,835 of 19,298
+units), production down from 411 to 393 orders, open PO lines to review for cancellation 1 → 4 and deferrals 7 → 4.
+v1 limits: single echelon (one plant → wholesale sites), forecast-based (not order-based), constant weekly carrier
+capacity, shortfalls reported not re-planned. `# TODO — EXTEND`: cost-optimal lane assignment, outlet / DC network,
+order-based near-term plan.
+Run order: `18 (plan) → 15 → 17 → 15 (capacity_pass=true) → 18 (deploy) → 16`.
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state, mirrored to
@@ -317,14 +343,15 @@ validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor
 plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
 Each run loads the latest MRP run as a Baseline `SUPPLY` version (`monitoring.mrp_plan_feasible` from the capacity
 pass when it is built on the current `mrp_plan` run, else `mrp_plan`) and the latest
-`monitoring.production_schedule` (nb 17) as a `PRODUCTION` version → `recommended` (keyed on the engine
+`monitoring.production_schedule` (nb 17) as a `PRODUCTION` version and the latest distribution plan (nb 18, with the
+deployment when it matches) as a `DISTRIBUTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
 to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
 applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
 `CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `15` and `17`. Current state: the 2026-11-28
 MRP baseline (`SUPPLY`) and the first finite schedule (`PRODUCTION`) are the committed plans of record (approved +
 committed by a planner 2026-11-28); the 2026-11-12 baseline is superseded and the 2026-10-30 one was rejected. The
-2026-12-03 capacity-feasible `SUPPLY` plan and the re-run `PRODUCTION` schedule are `recommended`, awaiting a planner. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
+2026-12-03 capacity-feasible `SUPPLY` plan, the re-run `PRODUCTION` schedule and the first `DISTRIBUTION` plan are `recommended`, awaiting a planner. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 14/15 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
 instead of the snapshot mirror.
 
