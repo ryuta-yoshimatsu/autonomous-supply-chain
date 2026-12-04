@@ -69,8 +69,8 @@
   <p>What each build notebook does and the data contract it reads and writes. Source facts stay in the
   read-only <code>gold</code> layer (<code>gold_opus5</code>, snapshot to 2026-08-04); everything derived —
   including the demand forecast in <code>monitoring.demandplan</code> — is written to the <code>monitoring</code> schema.
-  Mutable plan state (versions, approvals, event workflow) lives in a Lakebase Postgres store and is mirrored back
-  into <code>monitoring</code>. Reference workspace: <code>mickmickstableawscoff_catalog</code>.</p>
+  Mutable plan state (versions, approvals, event workflow) lives in a Lakebase Postgres store; two small snapshots
+  (<code>plan_versions</code>, <code>plan_of_record</code>) are written back into <code>monitoring</code>. Reference workspace: <code>mickmickstableawscoff_catalog</code>.</p>
 </header>
 
 <div class="legend">
@@ -256,9 +256,10 @@
 
 <div class="card">
   <h3><span class="nbnum">11</span> Events</h3>
-  <p class="purpose">Thin cross-twin detection layer: derives typed abnormalities (stockout, low cover,
-  overstock, supplier risk, low OTIF, bottleneck, low yield, fulfillment risk, low fill, forecast drift) from
-  the five current twins into one governed <code>events</code> table with a deterministic id. Rebuilt each run.</p>
+  <p class="purpose">Thin cross-twin detection layer: derives typed abnormalities (supplier risk, low OTIF,
+  bottleneck, low yield, fulfillment risk, low fill, forecast drift) from the current twins into the one shared
+  <code>events</code> table with a deterministic id. Every notebook that writes events replaces only its own event
+  types<span class="info" tabindex="0">i<span class="tip"><b>Ownership rule</b> — nb 11 owns the twin detections, nb 12 stockout / low cover / overstock, nb 13 / 15 / 16 / 17 their planning exceptions. Nobody edits another notebook's rows, so any notebook can be re-run alone without losing or duplicating events.</span></span>.</p>
   <div class="io">
     <div class="box in"><span class="lbl">Inputs</span>
       <span class="chip m">the five *_twin_current</span><span class="chip m">planning_config</span></div>
@@ -275,7 +276,7 @@
   <strong>split-conformal reorder point / order-up-to</strong> (<code>S* = μ + safety</code>), scoped by demand
   independence — purchased sold items → PO, produced sold items → PRODUCTION target, dependent-only items flagged
   for MRP. Inventory position = on-hand + on-order, where on-order counts only open PO lines (lines the supplier
-  closed short are not supply). Writes recommendations onto open inventory events; its <code>S*</code> and safety
+  closed short are not supply). Raises the stockout / low-cover / overstock events with the recommendation filled in; its <code>S*</code> and safety
   stock are the targets MRP (nb 14) applies week by week. Current run: 22 stocked items, 6 in scope (3 PO,
   3 PRODUCTION, all calibrated per series), 2 reorder suggestions (carrot and chocolate-fudge cake slices).</p>
   <div class="io">
@@ -284,7 +285,7 @@
       <span class="chip m">production_twin_current</span><span class="chip m">demand_twin_metrics_timeseries</span>
       <span class="chip m">demand_forecast_error_sets</span><span class="chip m">planning_config</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">inventory_policy</span><span class="chip m">events (recommended_action)</span></div>
+      <span class="chip m">inventory_policy</span><span class="chip m">events (STOCKOUT, LOW_COVER, OVERSTOCK)</span></div>
   </div>
 </div>
 
@@ -294,9 +295,8 @@
   capacity</strong> and feeds the result back into MRP. Run twice (the second run is nb 17). <strong>Plan mode</strong> (before nb 14) splits
   the channel 20 forecast by each site's historical share and service level, books it week by week on the
   site's usual carrier and, when that carrier is full, falls back<span class="info" tabindex="0">i<span class="tip"><b>Fallback order</b> — (1) ship up to <code>dist_max_pull_forward_weeks</code> earlier on the same carrier; (2) switch to another carrier on the lane that is as fast or faster, cheapest rate first (never a slower service); (3) ship late in the next week; (4) <code>UNSHIPPED</code> if it still does not fit by the end of the horizon. Capacity comes from <code>carrier_capacity_overrides</code>; weight per unit, lanes, transit days and rates come from gold.</span></span>.
-  It writes the shipments, the load per carrier and week, and the ship quantity per material and week that MRP uses
-  as finished-goods demand. <strong>Deploy mode</strong> (nb 17, after the capacity pass) checks how much of each week's
-  shipments the capacity-feasible plan can supply and shares any shortfall fairly across sites<span class="info" tabindex="0">i<span class="tip"><b>Fair share</b> — the week's fill rate = 1 − new shortage that week ÷ planned shipments, applied to every site's line. Runs only on the distribution plan that the capacity-feasible MRP was built on. Shortfalls are reported, not re-planned (one pass, v1).</span></span>.
+  It writes the shipments (MRP reads their ship weeks as finished-goods demand) and the load per carrier and week. <strong>Deploy mode</strong> (nb 17, after the capacity pass) checks how much of each week's
+  shipments the capacity-feasible plan can supply and shares any shortfall fairly across sites, filling the fill-rate columns on the same shipments<span class="info" tabindex="0">i<span class="tip"><b>Fair share</b> — the week's fill rate = 1 − new shortage that week ÷ planned shipments, applied to every site's line. Runs only on the distribution plan that the capacity-feasible MRP was built on. Shortfalls are reported, not re-planned (one pass, v1).</span></span>.
   Current run: the standard carrier is needed at 104–107% of its 450 kg every week; earlier weeks are equally full,
   so 333 kg over 13 weeks moves to express (£482 extra freight). Nothing ships late, so production and POs are
   unchanged, and deployment fills 100%.</p>
@@ -306,10 +306,9 @@
       <span class="chip g">gold.transportrequirements</span><span class="chip g">gold.freightlanes</span>
       <span class="chip g">gold.carriersmd</span><span class="chip g">gold.transportlocations</span><span class="chip g">gold.materialsmd</span>
       <span class="chip m">carrier_capacity_overrides</span><span class="chip m">planning_config</span>
-      <span class="chip m">mrp_plan_feasible (deploy)</span></div>
+      <span class="chip m">mrp_plan, feasible pass (deploy)</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">distribution_plan</span><span class="chip m">carrier_load</span>
-      <span class="chip m">distribution_requirements</span><span class="chip m">deployment_plan</span>
+      <span class="chip m">distribution_plan (+ fill rate in deploy)</span><span class="chip m">resource_load (CARRIER)</span>
       <span class="chip m">events (CARRIER_OVERLOAD, LATE_DELIVERY, ALLOCATION_SHORTFALL)</span></div>
   </div>
 </div>
@@ -322,7 +321,7 @@
   through the BOM into dependent, lead-time-offset planned orders (PURCHASE / PRODUCTION). Open purchase orders
   arrive as scheduled receipts in their due week (overdue ones in week 1). When the distribution plan (nb 13) was
   built on the same forecast, shipped finished goods are needed in the week they actually ship, not the forecast
-  week<span class="info" tabindex="0">i<span class="tip">For each material × plant × week in <code>distribution_requirements</code>, demand moves by <code>planned_ship_qty − forecast_ship_qty</code>: shipping a week early makes the goods needed a week earlier; a late or unshipped quantity is needed later or not at all in the horizon. Applied only when its <code>demand_refresh_id</code> matches the current forecast; otherwise the notebook prints that the distribution plan is stale and plans on the forecast. The run id is written to <code>distribution_refresh_id</code>.</span></span>. Run a second time by nb 16
+  week<span class="info" tabindex="0">i<span class="tip">Each shipment in <code>distribution_plan</code> moves its quantity from the need week to the ship week: shipping a week early makes the goods needed a week earlier; a late or unshipped quantity is needed later or not at all in the horizon. Applied only when its <code>demand_refresh_id</code> matches the current forecast; otherwise the notebook prints that the distribution plan is stale and plans on the forecast. The run id is written to <code>distribution_refresh_id</code>.</span></span>. Run a second time by nb 16
   (<code>capacity_pass=true</code>, after nb 15), it becomes the <strong>capacity pass</strong><span class="info" tabindex="0">i<span class="tip"><b>Capacity pass (report v1)</b> — production on the roaster / packing lines is fixed to the finite schedule (nb 15), components are re-netted against it, and purchased materials are sourced against <code>supplier_constraints</code>: cheapest active supplier that can deliver on time with capacity left, rounded to MOQ / order multiple, split across suppliers when one is full, otherwise earlier, otherwise late (a shortage). Shortages are reported, not re-scheduled.</span></span>:
   a capacity-feasible plan plus <strong>PO messages</strong> for the buyer<span class="info" tabindex="0">i<span class="tip"><b>PO messages</b> — each open PO line is matched (first in, first out) to the week it is really needed: <code>EXPEDITE</code>, <code>DEFER</code> (needed more than <code>po_reschedule_tolerance_weeks</code> later), <code>CANCEL_REVIEW</code> (not needed in the horizon) or <code>OK</code>. Each planned purchase gets a supplier and a release week: <code>RELEASE_NOW</code>, <code>NEW_PO</code> or <code>LATE_SUPPLY</code>. Recommendations only; nothing is sent to suppliers.</span></span>.
   Current run: 7 open PO lines to defer and 1 to review for cancellation (bags, cups, lids, labels), 52 new POs,
@@ -335,10 +334,9 @@
       <span class="chip m">production_twin_current</span><span class="chip m">inventory_policy</span>
       <span class="chip m">planning_config</span><span class="chip m">production_schedule (capacity pass)</span>
       <span class="chip m">supplier_constraints (capacity pass)</span>
-      <span class="chip m">distribution_requirements</span></div>
+      <span class="chip m">distribution_plan</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">mrp_plan (weekly grain)</span><span class="chip m">events (recommended_action)</span>
-      <span class="chip m">mrp_plan_feasible</span><span class="chip m">po_actions</span>
+      <span class="chip m">mrp_plan (pass = unconstrained / feasible)</span><span class="chip m">po_actions</span>
       <span class="chip m">events (PO_RESCHEDULE, MATERIAL_SHORTAGE)</span></div>
   </div>
 </div>
@@ -352,11 +350,11 @@
   week 9 needs 164% of capacity, the scheduler pulls 26 orders into week 8 and nothing is late; packing peaks at 13%.</p>
   <div class="io">
     <div class="box in"><span class="lbl">Inputs</span>
-      <span class="chip m">mrp_plan</span><span class="chip g">gold.workcentres</span><span class="chip g">gold.routings</span>
+      <span class="chip m">mrp_plan (unconstrained)</span><span class="chip g">gold.workcentres</span><span class="chip g">gold.routings</span>
       <span class="chip g">gold.setupmatrix</span><span class="chip g">gold.productionorders</span>
       <span class="chip m">planning_config</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">production_schedule</span><span class="chip m">capacity_utilisation</span>
+      <span class="chip m">production_schedule</span><span class="chip m">resource_load (WORK_CENTRE)</span>
       <span class="chip m">events (CAPACITY_OVERLOAD, LATE_PRODUCTION)</span></div>
   </div>
 </div>
@@ -372,7 +370,7 @@
       <span class="chip m">mrp_plan</span><span class="chip m">production_schedule</span>
       <span class="chip m">supplier_constraints</span><span class="chip m">(+ all nb 14 inputs)</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">mrp_plan_feasible</span><span class="chip m">po_actions</span>
+      <span class="chip m">mrp_plan (feasible pass)</span><span class="chip m">po_actions</span>
       <span class="chip m">events (PO_RESCHEDULE, MATERIAL_SHORTAGE)</span></div>
   </div>
 </div>
@@ -384,9 +382,9 @@
   shortfall fairly across sites (see nb 13). Stops if the capacity pass was not built on the current distribution plan.</p>
   <div class="io">
     <div class="box in"><span class="lbl">Inputs</span>
-      <span class="chip m">distribution_plan</span><span class="chip m">mrp_plan_feasible</span></div>
+      <span class="chip m">distribution_plan</span><span class="chip m">mrp_plan (feasible pass)</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
-      <span class="chip m">deployment_plan</span><span class="chip m">events (ALLOCATION_SHORTFALL)</span></div>
+      <span class="chip m">distribution_plan (fill rate, allocated, shortfall)</span><span class="chip m">events (ALLOCATION_SHORTFALL)</span></div>
   </div>
 </div>
 
@@ -400,21 +398,19 @@
   available) as a <em>Baseline</em> <code>SUPPLY</code> plan version, the latest finite schedule (nb 15) as a <code>PRODUCTION</code> plan version and the latest distribution plan (nb 13, with its deployment) as a <code>DISTRIBUTION</code> plan version, each moved to <code>recommended</code><span class="info" tabindex="0">i<span class="tip"><b>Plan lifecycle</b> — <code>draft → simulated → recommended → approved → committed → monitored → superseded</code> (plus <code>rejected</code>, and <code>ROLLBACK</code> to re-commit a superseded version). The allowed moves are stored as data in <code>allowed_transition</code>. Keyed on the engine <code>refresh_id</code>, so re-running without a new engine run adds no version. When a new run lands, older Baseline versions of the same plan type still in <code>recommended</code> (never approved) are moved to <code>superseded</code> by <code>system</code>; approved or committed plans are never touched.</span></span>,
   and registers new events for workflow tracking. Every status change goes through
   <code>plan_store.transition_plan()</code><span class="info" tabindex="0">i<span class="tip"><b>Human gate, enforced in the database</b> — <code>transition_plan()</code> validates the move, <b>refuses APPROVE / COMMIT / REJECT / ROLLBACK unless <code>actor_type = 'human'</code></b>, supersedes the previous plan-of-record atomically on commit, and appends an audit row (actor, actor type, comment, <code>agent_trace_id</code>). A partial unique index allows only <b>one committed plan per plan type</b>. The notebook runs a rolled-back check that an agent cannot approve.</span></span>,
-  which only lets a human approve or commit. Every table is then snapshotted to Delta for the dashboard, Genie and
-  the agent.</p>
+  which only lets a human approve or commit. Two small Delta snapshots are then written for analytics and the agent.</p>
   <div class="io">
     <div class="box in"><span class="lbl">Inputs</span>
-      <span class="chip m">mrp_plan_feasible / mrp_plan</span><span class="chip m">po_actions</span>
-      <span class="chip m">production_schedule</span><span class="chip m">capacity_utilisation</span>
-      <span class="chip m">distribution_plan</span><span class="chip m">deployment_plan</span><span class="chip m">events</span></div>
+      <span class="chip m">mrp_plan</span><span class="chip m">po_actions</span>
+      <span class="chip m">production_schedule</span><span class="chip m">resource_load</span>
+      <span class="chip m">distribution_plan</span><span class="chip m">events</span></div>
     <div class="box out"><span class="lbl">Outputs</span>
       <span class="chip l">Lakebase plan_store<span class="info" tabindex="0">i<span class="tip"><b>The store itself (Postgres, mutable):</b> <code>plan_version</code> (one row per plan + status), <code>plan_line</code> (item × week numbers + planner overrides), <code>scenario</code>, <code>plan_transition_log</code> (audit trail), <code>plan_status</code> / <code>allowed_transition</code> (the approval rules as data), <code>event_workflow</code> (owner / status per event, survives the events rebuild), and the function <code>transition_plan()</code> — the only way to change a plan's status.</span></span></span>
-      <span class="chip m">plan_store_* (Delta copy)<span class="info" tabindex="0">i<span class="tip">The same 7 tables copied to <code>monitoring</code> each run so the dashboard, Genie and UC queries can read them. Can be replaced by registering the Lakebase database as a Unity Catalog catalog (needs <code>CREATE CATALOG</code> on the metastore).</span></span></span>
-      <span class="chip m">v_plan_versions / v_plan_of_record<span class="info" tabindex="0">i<span class="tip"><code>v_plan_versions</code>: every plan with its latest status change. <code>v_plan_of_record</code>: the committed lines per plan type with planner overrides applied.</span></span></span></div>
+      <span class="chip m">plan_versions / plan_of_record<span class="info" tabindex="0">i<span class="tip">Delta snapshots read straight from Lakebase each run. <code>plan_versions</code>: every plan with its scenario, line count and latest status change. <code>plan_of_record</code>: the committed lines per plan type with planner overrides applied. Can be replaced by registering the Lakebase database as a Unity Catalog catalog (needs <code>CREATE CATALOG</code> on the metastore).</span></span></span></div>
   </div>
   <p class="note">Approval is deliberately manual: each new engine run stays <code>recommended</code> until a planner
-  approves and commits it, after which <code>v_plan_of_record</code> shows the committed lines (planner overrides applied).
-  Human edits to <code>event_workflow</code> survive the rebuild of <code>monitoring.events</code>. Current state: the
+  approves and commits it, after which <code>plan_of_record</code> shows the committed lines (planner overrides applied).
+  Human edits to <code>event_workflow</code> survive re-runs of the event-writing notebooks (event ids are deterministic). Current state: the
   2026-11-28 MRP baseline and the first <code>PRODUCTION</code> plan (finite schedule, 51 lines) were approved and
   <code>committed</code> by a planner on 2026-11-28 and are the plans of record; committing the new MRP baseline
   superseded the 2026-11-12 one. The earlier 2026-10-30 baseline, which counted closed short-shipment residuals as
@@ -447,12 +443,11 @@
 </div>
 
 <p class="note">All <code>monitoring.*</code> tables/views are rebuilt deterministically (idempotent overwrite)
-each run; the <code>plan_store_*</code> tables are snapshots of the mutable Lakebase store. Notebooks run in number order. The ones that depend on each other:
+each run; <code>plan_versions</code> and <code>plan_of_record</code> are snapshots of the mutable Lakebase store. Where two notebooks share a table, each replaces only its own slice (<code>mrp_plan.pass</code>, <code>resource_load.resource_type</code>, event types). Notebooks run in number order. The ones that depend on each other:
 <code>02 → 04</code> (forecast before demand twin), <code>03</code> before the twins (thresholds and override tables),
 <code>04 → 05</code> (demand twin feeds inventory days-of-cover), <code>06 → 12/14</code> (open PO lines feed
 on-order and MRP's scheduled receipts), twins <code>→ 09/10/11</code>, and the planning chain
-<code>11 → 12 → 13 → 14 → 15 → 16 → 17 → 18</code>: events are detected first (re-running 11 resets the engines'
-recommendations), MRP needs the ship weeks, the scheduler needs the MRP plan, the capacity pass needs the schedule,
+<code>11 → 12 → 13 → 14 → 15 → 16 → 17 → 18</code>: twin events are detected first, MRP needs the ship weeks, the scheduler needs the MRP plan, the capacity pass needs the schedule,
 deployment needs the capacity-feasible plan, and the plan store loads each new engine run as a plan version.
 <code>19</code> and <code>20</code> are one-time deploys that read the tables live</p>
 

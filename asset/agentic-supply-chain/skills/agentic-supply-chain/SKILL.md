@@ -182,11 +182,13 @@ Convert KPI/twin abnormalities into one shared `monitoring.events` table (not pe
 tables). Route by function, severity, owner, status.
 
 **Thin events layer — DONE.** `notebooks/11_events.ipynb` → `monitoring.events`. Derives typed
-events from the five `*_twin_current` tables (STOCKOUT / LOW_COVER / OVERSTOCK, SUPPLIER_RISK /
-LOW_OTIF, BOTTLENECK / LOW_YIELD, FULFILLMENT_RISK / LOW_FILL, FORECAST_DRIFT) with a common
-14-column shape, deterministic `event_id` (`sha2(event_type|entity_id|plant|channel)`), default
-`owner`/`status='open'`, and an **empty `recommended_action`** the planning engine fills later.
-Rebuilt deterministically each run (idempotent overwrite); thresholds are config at the top.
+events from the `*_twin_current` tables (SUPPLIER_RISK / LOW_OTIF, BOTTLENECK / LOW_YIELD,
+FULFILLMENT_RISK / LOW_FILL, FORECAST_DRIFT) with a common shape, deterministic `event_id`
+(`sha2(event_type|entity_id|plant|channel)`), default `owner`/`status='open'`; thresholds are config at the top.
+**Ownership rule:** every notebook that writes events deletes and re-appends **only its own event types**
+and never edits another notebook's rows — `11` the twin detections, `12` STOCKOUT / LOW_COVER / OVERSTOCK
+(with the policy's `recommended_action`), `13` / `15` / `16` / `17` their planning exceptions. Any notebook can
+be re-run alone without losing or duplicating anyone else's events.
 Mutable status/ownership workflow moves to Lakebase in Step 8. Surfaced as an **Events tab** in the
 Twin Explorer app (`apps/twin_explorer` — filter by function/severity/status; drill to the affected
 entity's twin rows via `backend.node_drilldown`).
@@ -209,8 +211,8 @@ Inventory policy → MRP → finite production scheduling → distribution plann
 Heuristic/MRP-first; add targeted optimization (e.g. OR-Tools) on high-value trade-offs.
 
 **Inventory policy engine — DONE.** `notebooks/12_inventory_policy.ipynb` → `monitoring.inventory_policy`
-(per material × plant) + `recommended_action` written back onto open `INVENTORY` events (idempotent
-`MERGE`; run after `11`). v1 is a **distribution-free / split-conformal reorder point**:
+(per material × plant) + its own `STOCKOUT` / `LOW_COVER` / `OVERSTOCK` events (flags from the inventory twin,
+policy message as `recommended_action`, same event ids as before). v1 is a **distribution-free / split-conformal reorder point**:
 `S* = μ_X + SS`, where `μ_X` is the point forecast summed over the protection interval `P = L + R`
 (`L = ⌈avg_lead_time_days/7⌉` weeks from the procurement twin, `R = review_period_days` from
 `planning_config`) and `SS = max(0, Q̂_SL(e_P))` is the conformal quantile of the cumulative `P`-step
@@ -232,7 +234,8 @@ sales forecast only. `# TODO — EXTEND`: time-series conformal (EnbPI/ACI), lea
 fill-rate targets, real-time feeds (`R→0`).
 
 **MRP / supply plan — DONE (time-phased, consistent with `12`).** `notebooks/14_mrp.ipynb` →
-`monitoring.mrp_plan` (weekly grain) + appends the 13-week schedule to open `INVENTORY` events. It **consumes the
+`monitoring.mrp_plan` (weekly grain, `pass = 'unconstrained'`; this pass rewrites the whole table, so a feasible pass
+built on an older run never lingers). It **consumes the
 nb 12 policy** (`order_up_to_level` `S*` + `safety_stock`) and applies it **week by week** across the horizon:
 walk projected inventory forward using the **weekly** demand forecast; each week, if the projected balance drops
 below safety, plan a receipt — **make-to-stock finished** order up to `S*`, **make-to-order finished** (beverages,
@@ -253,7 +256,7 @@ mixed-demand items (green beans, sold *and* roasted) still share physical stock 
 pegging, lot-sizing policies.
 
 **Finite-capacity production schedule — DONE (heuristic v1).** `notebooks/15_production_schedule.ipynb` →
-`monitoring.production_schedule` (one row per order) + `monitoring.capacity_utilisation` (work centre × week) +
+`monitoring.production_schedule` (one row per order) + the `WORK_CENTRE` rows of `monitoring.resource_load` (work centre × week, minutes) +
 `CAPACITY_OVERLOAD` / `LATE_PRODUCTION` events (deterministic `event_id`, replaced each run). Scope = the work centres
 in widget `work_centres` (default `ROASTER,PACKING`). Each weekly MRP `planned_order_receipt` for a routed material is
 split into `ceil(qty / typical order size)` equal orders (typical size = median historical
@@ -280,8 +283,8 @@ overwritten; plant-specific row beats an all-plants row; no row = unconstrained;
 material are printed as warnings). No such master exists in gold, so nb 03 inserts **demo seed** rows for the bean and
 bag/label suppliers only when missing (`source = 'demo_seed'`, `is_synthetic`; widget `seed_demo_supplier_overrides`) —
 replace them with real master data (e.g. SAP EINE `NORBM` / `MINBM` / `BSTRF`). No engine code references specific
-supplier or material ids. `16_mrp_capacity_pass` (runs `14_mrp` with widget `capacity_pass=true`, after `15`) writes
-`monitoring.mrp_plan_feasible`: routed materials are **fixed to the finite schedule** (start week consumes components,
+supplier or material ids. `16_mrp_capacity_pass` (runs `14_mrp` with widget `capacity_pass=true`, after `15`) writes the
+`pass = 'feasible'` rows of `monitoring.mrp_plan` (replaces only those rows): routed materials are **fixed to the finite schedule** (start week consumes components,
 receipt at the start of the next week), components re-netted, and purchased materials **sourced against
 `supplier_constraints`** — cheapest active supplier that can deliver on time with capacity left, MOQ / multiple
 rounding, split across suppliers when one is full, else earlier, else late (`shortage_qty`). It then writes
@@ -289,8 +292,8 @@ rounding, split across suppliers when one is full, else earlier, else late (`sho
 `po_reschedule_tolerance_weeks`) / `CANCEL_REVIEW` / `OK`, and supplier-allocated planned purchases →
 `RELEASE_NOW` / `NEW_PO` / `LATE_SUPPLY` (`is_split`, `changed_by_capacity` vs the unconstrained plan), plus
 `PO_RESCHEDULE` (per supplier, owner Buyer) and `MATERIAL_SHORTAGE` events. Recommendations only — nothing is sent to
-suppliers. nb 18 loads `mrp_plan_feasible` as the `SUPPLY` version (engine `mrp_capacity_pass`) when it was built on
-the current MRP run. Current run: 7 DEFER + 1 CANCEL_REVIEW on open PO lines (bags, cups, lids, labels), 52 NEW_PO,
+suppliers. nb 18 loads the feasible pass as the `SUPPLY` version (engine `mrp_capacity_pass`) when it was built on
+the current unconstrained run. Current run: 7 DEFER + 1 CANCEL_REVIEW on open PO lines (bags, cups, lids, labels), 52 NEW_PO,
 3 RELEASE_NOW and 2 LATE_SUPPLY (milk needed in week 1); 5 shortages, all already past due at plan start. v1 limits:
 shortages are reported, not re-scheduled (no iteration back into nb 15); supplier limits are demo seed values.
 **Input-change test (2026-12-03, scratch schema `monitoring_stress`):** retail-500g demand ×3, one bag PO slipped from
@@ -307,13 +310,13 @@ unit from the same history) and booked week by week on the site's usual carrier 
 ship up to `dist_max_pull_forward_weeks` earlier on the same carrier → switch to a lane carrier that is as fast or
 faster, cheapest first (never downgrade) → late in the next week → `UNSHIPPED` at the horizon end. Writes
 `monitoring.distribution_plan` (status `ON_PLAN` / `PULLED_EARLY` / `CARRIER_SWITCH` / `LATE` / `UNSHIPPED`, freight cost),
-`monitoring.carrier_load` (carrier × week) and `monitoring.distribution_requirements` (material × plant × week:
-forecast vs planned ship qty, tagged with the forecast `demand_refresh_id`), plus `CARRIER_OVERLOAD` / `LATE_DELIVERY`
-events. **Propagation:** `14` moves finished-goods demand by `planned_ship_qty − forecast_ship_qty` when
-`demand_refresh_id` matches the current forecast (else prints "stale" and plans on the forecast) and records
-`distribution_refresh_id` on `mrp_plan(_feasible)`; production (`15`) and PO messages (capacity pass) follow from that.
+the `CARRIER` rows of `monitoring.resource_load` (carrier × week, kg), plus `CARRIER_OVERLOAD` / `LATE_DELIVERY`
+events. **Propagation:** `14` reads `distribution_plan` and moves each shipped quantity from its need week to its ship
+week when the plan's `demand_refresh_id` matches the current forecast (else prints "stale" and plans on the forecast),
+and records `distribution_refresh_id` on `mrp_plan`; production (`15`) and PO messages (capacity pass) follow from that.
 `mode=deploy` (run by `17_deployment` after the capacity pass; asserts it was built on this distribution run): fill rate per week = 1 − new
-shortage that week ÷ planned shipments, applied fair-share to every site → `monitoring.deployment_plan` +
+shortage that week ÷ planned shipments, applied fair-share to every site → `fill_rate` / `allocated_qty` / `shortfall_qty` on the same
+`distribution_plan` rows (plan `refresh_id` kept, `deployment_refresh_id` added; NULL until deployed) +
 `ALLOCATION_SHORTFALL` events. nb 18 loads it as a `DISTRIBUTION` plan version. Current run: the standard carrier is
 needed at 104–107% of its 450 kg every week; earlier weeks are equally full, so 333 kg moves to express (£482 extra
 freight); nothing late, so production and POs are unchanged; deployment fills 100%. **Input-change test (2026-12-03,
@@ -322,13 +325,17 @@ units), production down from 411 to 393 orders, open PO lines to review for canc
 v1 limits: single echelon (one plant → wholesale sites), forecast-based (not order-based), constant weekly carrier
 capacity, shortfalls reported not re-planned. `# TODO — EXTEND`: cost-optimal lane assignment, outlet / DC network,
 order-based near-term plan.
+**Planning outputs (one table per grain, 7 tables):** `inventory_policy` (item), `distribution_plan` (shipment;
+deploy columns from `17`), `mrp_plan` (item × week, `pass` = unconstrained | feasible), `production_schedule` (order),
+`resource_load` (carrier or work centre × week, `resource_type` owned by `13` / `15`), `po_actions` (PO line), `events`
+(exception). Writers that share a table replace only their own slice (`pass`, `resource_type`, event types).
 Run order (linear): `11_events → 12_inventory_policy → 13_distribution_plan → 14_mrp → 15_production_schedule →
 16_mrp_capacity_pass → 17_deployment → 18_plan_store`. `16` and `17` are one-cell wrappers (`%run ./14_mrp
 $capacity_pass="true"`, `%run ./13_distribution_plan $mode="deploy"`); job parameters pass through.
 
 ### Step 8 — Plan-of-record + scenario store
-Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state, mirrored to
-Delta for analytics/audit. Lifecycle: draft → simulated → recommended → approved → committed
+Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state (the system of record), with
+small Delta snapshots for analytics. Lifecycle: draft → simulated → recommended → approved → committed
 → monitored → superseded.
 
 **Plan store — DONE.** `notebooks/18_plan_store.ipynb` provisions (idempotently) a Lakebase Autoscaling project
@@ -343,19 +350,19 @@ when a new run lands.
 **All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
 validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`**, supersedes the previous
 plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
-Each run loads the latest MRP run as a Baseline `SUPPLY` version (`monitoring.mrp_plan_feasible` from the capacity
-pass when it is built on the current `mrp_plan` run, else `mrp_plan`) and the latest
+Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from the capacity
+pass when it is built on the current unconstrained run, else the unconstrained pass) and the latest
 `monitoring.production_schedule` (nb 15) as a `PRODUCTION` version and the latest distribution plan (nb 13, with the
-deployment when it matches) as a `DISTRIBUTION` version → `recommended` (keyed on the engine
-`refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and **snapshots every table
-to Delta** `monitoring.plan_store_*` plus views `v_plan_versions` and `v_plan_of_record` (committed lines, override
-applied). The Delta copy exists because the Lakebase database is not registered in Unity Catalog (that needs
-`CREATE CATALOG` on the metastore); once registered, drop the copy and point the views at the catalog. Run after `14`–`17`. Current state: the 2026-11-28
+deployment columns when filled) as a `DISTRIBUTION` version → `recommended` (keyed on the engine
+`refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail), and writes **two Delta snapshots** straight from Lakebase:
+`monitoring.plan_versions` (every version with scenario, line count, last transition) and `monitoring.plan_of_record`
+(committed lines, override applied). They exist because the Lakebase database is not registered in Unity Catalog
+(that needs `CREATE CATALOG` on the metastore); once registered, read the catalog and drop them. Run after `14`–`17`. Current state: the 2026-11-28
 MRP baseline (`SUPPLY`) and the first finite schedule (`PRODUCTION`) are the committed plans of record (approved +
 committed by a planner 2026-11-28); the 2026-11-12 baseline is superseded and the 2026-10-30 one was rejected. The
 2026-12-03 capacity-feasible `SUPPLY` plan, the re-run `PRODUCTION` schedule and the first `DISTRIBUTION` plan are `recommended`, awaiting a planner. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 12/14 into a new
-version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, Lakehouse Sync (CDC)
-instead of the snapshot mirror.
+version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, read Lakebase through Unity Catalog
+instead of the two snapshots.
 
 ### Step 9 — Agentic orchestration
 Deploy a Model Serving agent with **narrow governed tools** (read state, run scenario,
@@ -367,7 +374,7 @@ guardrails below.
 | Decision | Default | Why |
 |----------|---------|-----|
 | Twin storage | Delta in Unity Catalog | Analytical scans, history, dashboards, governance |
-| Plan / agent workflow state | Lakebase (Postgres) + Delta mirror | Mutable, transactional, app-driven |
+| Plan / agent workflow state | Lakebase (Postgres) + 2 Delta snapshots | Mutable, transactional, app-driven |
 | Twin granularity | five separate twins | Business clarity, ownership, domain agent tools |
 | Relationship/network objects | views first, materialize later | Avoid premature complexity |
 | Events | one shared `events` | Single inbox for agents/alerts |

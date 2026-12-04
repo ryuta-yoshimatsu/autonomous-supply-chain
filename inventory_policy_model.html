@@ -100,7 +100,7 @@ which overstated the inventory position. That residual is now reported separatel
 <div class="card">
 <p>The engine turns detected inventory abnormalities into <em>quantified replenishment recommendations</em>. For each
 in-scope material&nbsp;&times;&nbsp;plant it computes an order-up-to policy (reorder point / order-up-to level, safety
-stock, suggested order quantity) and writes <code>recommended_action</code> onto the open inventory events. It reads:</p>
+stock, suggested order quantity) and raises the inventory events (stockout / low cover / overstock) with that recommendation as <code>recommended_action</code>. It reads:</p>
 <ul class="tight">
   <li><strong>Point forecast</strong> and its <strong>rolling-origin backtest errors</strong> — from the demand forecast (<code>02</code>).</li>
   <li><strong>Lead time</strong> — from the <strong>procurement twin</strong> (purchased items) or the <strong>production twin</strong> (produced items).</li>
@@ -306,7 +306,7 @@ orders carry no backlog), so the term can now be reinstated — an open item in 
 <ul class="tight">
   <li><strong><code>02</code> (extended):</strong> per-series <strong>cumulative forecast-error sets for all horizons \(h=1\ldots H\)</strong> (\(H\) = max plausible lead time) from the rolling-origin backtest — the calibration data for the conformal buffer; <code>12</code> picks \(h=P\) per series.</li>
   <li><strong><code>monitoring.inventory_policy</code>:</strong> per material&nbsp;&times;&nbsp;plant — \(\mu_X\), \(P\), \(SS=\max(0,\hat Q_{\text{SL}})\), \(S^\star\), inventory position, suggested order qty, primary supplier, achieved-coverage + <code>insufficient_calibration</code> flags; deterministic overwrite, commented.</li>
-  <li><strong>Event write-back:</strong> <code>recommended_action</code> on open inventory events (e.g. <em>"Below reorder point (S*=1,240, position=310) — suggest PO of 1,300 to EcoPack Solutions"</em>), written by an idempotent <code>MERGE</code>. Run after <code>11</code> (re-running events resets the actions); MRP (<code>14</code>) then appends its weekly plan to the same events.</li>
+  <li><strong>Inventory events:</strong> this notebook owns the <code>STOCKOUT</code> / <code>LOW_COVER</code> / <code>OVERSTOCK</code> events (flags from the inventory twin) and replaces them each run with the policy message as <code>recommended_action</code> (e.g. <em>"Below reorder point (S*=1,240, position=310) — suggest PO of 1,300 to EcoPack Solutions"</em>). It never touches other notebooks' events, so it can be re-run on its own.</li>
   <li><strong>Consumed by MRP (<code>14</code>):</strong> \(S^\star\) and \(SS\) are the per-week targets of the time-phased plan; the MRP result becomes a plan version in the Lakebase plan-of-record store (<code>18</code>).</li>
 </ul>
 </div>
