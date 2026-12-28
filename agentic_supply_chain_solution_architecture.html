@@ -155,11 +155,11 @@
   <header class="hero">
     <p class="kicker">CoffCoff · Agentic Supply Chain</p>
     <h1>Solution Architecture — As Built</h1>
-    <p>The end-to-end Databricks solution as it runs today: read-only SAP-style source facts in <code>gold_opus5</code> feed a forecast, five digital twins, a governed relationship + KPI layer, a cross-twin events inbox, and a chain of planning engines (inventory policy, time-phased MRP with a capacity pass and PO messages, finite production scheduling, distribution planning) — all in the <code>monitoring</code> schema and consumed by an AI/BI control tower, Genie, and the Twin Explorer app. Engine output becomes versioned, human-approved plans in a Lakebase plan-of-record store; the governed agent closes the loop next.</p>
+    <p>The end-to-end Databricks solution as it runs today: read-only SAP-style source facts in <code>gold_opus5</code> feed a forecast, five digital twins, a relationship layer, a cross-twin events inbox, and a chain of planning engines (inventory policy, time-phased MRP with a capacity pass and PO messages, finite production scheduling, distribution planning) — all in the <code>monitoring</code> schema and consumed by an AI/BI control tower, Genie, and the Twin Explorer app. Engine output becomes versioned, human-approved plans in a Lakebase plan-of-record store; the governed agent closes the loop next.</p>
     <div class="facts">
       <span class="fact">Catalog <b>mickmickstableawscoff_catalog</b></span>
       <span class="fact">Source <b>gold_opus5</b> · 24 tables · snapshot <b>2026-08-04</b></span>
-      <span class="fact">Derived <b>monitoring</b> · 26 tables · 6 views · 5 metric views</span>
+      <span class="fact">Derived <b>monitoring</b> · 19 tables · 3 views</span>
       <span class="fact">Lakebase <b>plan_store</b> · 7 tables · added <b>2026-11-11</b></span>
       <span class="fact">Last full rebuild <b>2026-10-30</b> · 14 notebooks · ~25 min serverless · planning chain re-run <b>2026-11-12</b></span>
     </div>
@@ -175,7 +175,7 @@
 
   <!-- ================= 1. LAYERED DIAGRAM ================= -->
   <h2 class="section-title"><span class="num">1</span>Layered Architecture</h2>
-  <p class="section-sub">Each layer reads only from the layers above it. Source facts are never mutated; every derived object lives in <code>mickmickstableawscoff_catalog.monitoring</code>. Notebook numbers (<code>nb</code>) show which build step owns each object.</p>
+  <p class="section-sub">Each layer reads only from the layers above it. Source facts are never mutated; every derived object lives in <code>mickmickstableawscoff_catalog.monitoring</code>. Notebook numbers (<code>nb</code>, 00–17) show which build step owns each object.</p>
 
   <div class="diagram">
     <div class="stack">
@@ -200,7 +200,7 @@
         <div class="lbody">
           <div class="node"><span class="st s-g"></span><h5><span class="nb">00</span>Monitoring schema</h5><span class="t">monitoring</span><span class="m">isolates all derived state</span></div>
           <div class="node"><span class="st s-g"></span><h5><span class="nb">01</span>Source mapping &amp; readiness</h5><span class="t">inline report</span><span class="m">25 canonical roles → tables; profiles rows, spans, freshness; 1 role missing (distribution network)</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">03</span>Planning config</h5><span class="t">planning_config · v_resolved_config</span><span class="m">16 GLOBAL params; MATERIAL &gt; GROUP &gt; PLANT &gt; GLOBAL overrides</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">03</span>Planning config</h5><span class="t">planning_config</span><span class="m">21 GLOBAL params; MATERIAL &gt; GROUP &gt; PLANT &gt; GLOBAL overrides; supplier + carrier limits (demo values)</span></div>
         </div>
       </div>
       <div class="flow">▼</div>
@@ -210,8 +210,8 @@
         <div class="lname">FORECAST<small>Databricks-native<br>statsforecast</small></div>
         <div class="lbody">
           <div class="node"><span class="st s-g"></span><h5><span class="nb">02</span>Demand forecast (AutoETS)</h5><span class="t">demandplan</span><span class="m">33 material × channel series · 13 weekly buckets from 2026-08-03 · seasonal-naive fallback</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">02</span>Backtest accuracy</h5><span class="t">demand_forecast_accuracy</span><span class="m">6 rolling origins · WMAPE 8.8% · 94% PI coverage</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">02</span>Conformal error sets</h5><span class="t">demand_forecast_error_sets</span><span class="m">23,166 cumulative h-step errors → calibrate safety stock (nb 12)</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">02</span>Backtest accuracy</h5><span class="t">demandplan (Backtest* columns)</span><span class="m">6 rolling origins · WMAPE 8.8% · 94% PI coverage</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">02</span>Conformal error sets</h5><span class="t">demand_forecast_error_sets</span><span class="m">23,166 cumulative h-step errors → calibrate safety stock (nb 11)</span></div>
         </div>
       </div>
       <div class="flow">▼ firm orders + forecast + stock + supply + production + fulfilment</div>
@@ -231,11 +231,10 @@
 
       <!-- SEMANTIC -->
       <div class="layer l-sem">
-        <div class="lname">RELATIONSHIP &amp; SEMANTIC<small>views over twins · live, no copy</small></div>
+        <div class="lname">RELATIONSHIP<small>views over twins · live, no copy</small></div>
         <div class="lbody">
           <div class="node"><span class="st s-g"></span><h5><span class="nb">09</span>Twin network graph</h5><span class="t">v_network_nodes · v_network_edges</span><span class="m">102 nodes (8 types) · 199 edges: SUPPLIES, COMPONENT_OF, PRODUCED_AT, STOCKED_AT, ROUTED_THROUGH, SHIPS_TO, SOLD_TO</span></div>
           <div class="node"><span class="st s-g"></span><h5><span class="nb">09</span>Planning BOM</h5><span class="t">v_material_bom_edges</span><span class="m">parent → component with qty / scrap / UoM — MRP reads this, not gold</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">10</span>UC metric views</h5><span class="t">demand_ · inventory_ · procurement_ · production_ · distribution_metrics</span><span class="m">one governed KPI definition (YAML v1.1) for dashboard, Genie, SQL, agent</span></div>
         </div>
       </div>
       <div class="flow">▼ threshold breaches</div>
@@ -244,7 +243,7 @@
       <div class="layer l-det">
         <div class="lname">DETECT<small>one cross-twin inbox</small></div>
         <div class="lbody">
-          <div class="node" style="flex:2 1 340px"><span class="st s-g"></span><h5><span class="nb">11</span>Events</h5><span class="t">events</span><span class="m">37 open events: 9 BOTTLENECK · 5 PO_RESCHEDULE (1 HIGH) · 5 LOW_COVER · 5 MATERIAL_SHORTAGE (nb 16 capacity pass) · 4 FULFILLMENT_RISK (HIGH) · 4 OVERSTOCK · 3 SUPPLIER_RISK (HIGH) · 1 CAPACITY_OVERLOAD (HIGH, nb 15) · 1 CARRIER_OVERLOAD (nb 13). One shared table: nb 11 writes the twin detections, nb 12 the inventory events with their recommended action, nb 13 / 15 / 16 / 17 their planning exceptions — each replaces only its own types.</span></div>
+          <div class="node" style="flex:2 1 340px"><span class="st s-g"></span><h5><span class="nb">10</span>Events</h5><span class="t">events</span><span class="m">45 open events: 13 PO_ACTION (2 HIGH, nb 13 capacity pass) · 9 BOTTLENECK · 5 LOW_COVER · 5 MATERIAL_SHORTAGE · 4 FULFILLMENT_RISK (HIGH) · 4 OVERSTOCK · 3 SUPPLIER_RISK (HIGH) · 1 CAPACITY_OVERLOAD (HIGH, nb 14) · 1 CARRIER_OVERLOAD (nb 12). One shared table: nb 10 writes the twin detections, nb 11 the inventory events with their recommended action, nb 12 / 13 / 14 their planning exceptions — each replaces only its own types. Structured details (PO line, weekly load) go in <code>attrs_json</code>.</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>SQL Alerts / anomaly jobs</h5><span class="m">route events by owner + severity — to add</span></div>
         </div>
       </div>
@@ -254,11 +253,11 @@
       <div class="layer l-plan">
         <div class="lname">PLAN<small>planning engines</small></div>
         <div class="lbody">
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">12</span>Inventory policy</h5><span class="t">inventory_policy</span><span class="m">split-conformal order-up-to: S* = μ<sub>X</sub> + SS over P = L + R · 22 items (3 PO · 3 PRODUCTION · 16 MRP-dependent) · writes actions onto 9 events</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">13</span>Distribution plan + deployment</h5><span class="t">distribution_plan · resource_load (carriers)</span><span class="m">channel 20 forecast → sites → carriers with weekly kg capacity (overrides table; demo values) · full carrier → ship earlier → faster carrier → late · ship weeks feed MRP demand · deploy mode adds fill rate to the same rows · standard carrier at 104–107% → 333 kg moved to express, nothing late</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">14</span>Time-phased MRP</h5><span class="t">mrp_plan</span><span class="m">13 weekly buckets · multi-level BOM explosion (levels 0–2) · 33 materials · 429 rows · planned order receipts / releases</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">15</span>Finite-capacity scheduler</h5><span class="t">production_schedule · resource_load (work centres)</span><span class="m">ROASTER + PACKING · setup-matrix changeovers · heuristic (OR-Tools later) · 411 orders · roast due week 9 needs 164% of capacity → 26 orders pulled into week 8, none late</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>Capacity pass + PO messages</h5><span class="t">mrp_plan (pass = feasible) · po_actions · supplier_constraints</span><span class="m">production fixed to the nb 15 schedule · purchases sourced against supplier capacity / MOQ (overrides table; demo values) · 68 PO messages: 7 DEFER, 1 CANCEL_REVIEW, 52 NEW_PO, 3 RELEASE_NOW, 2 LATE_SUPPLY</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">11</span>Inventory policy</h5><span class="t">inventory_policy</span><span class="m">split-conformal order-up-to: S* = μ<sub>X</sub> + SS over P = L + R · 22 items (3 PO · 3 PRODUCTION · 16 MRP-dependent) · writes actions onto 9 events</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">12</span>Distribution plan + deployment</h5><span class="t">distribution_plan</span><span class="m">channel 20 forecast → sites → carriers with weekly kg capacity (<code>planning_config</code>; demo values) · full carrier → ship earlier → faster carrier → late · ship weeks feed MRP demand · deploy mode adds fill rate to the same rows · standard carrier at 104–107% → 333 kg moved to express, nothing late</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">13</span>Time-phased MRP</h5><span class="t">mrp_plan</span><span class="m">13 weekly buckets · multi-level BOM explosion (levels 0–2) · 33 materials · 429 rows · planned order receipts / releases</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">14</span>Finite-capacity scheduler</h5><span class="t">production_schedule</span><span class="m">ROASTER + PACKING · setup-matrix changeovers · heuristic (OR-Tools later) · 411 orders · roast due week 9 needs 164% of capacity → 26 orders pulled into week 8, none late</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">13</span>Capacity pass + PO messages</h5><span class="t">mrp_plan (pass = feasible, supplier_allocations) · PO_ACTION events</span><span class="m">second run of nb 13 · production fixed to the nb 14 schedule · purchases sourced against supplier capacity / MOQ (<code>planning_config</code>; demo values) · 52 NEW_PO allocations + 13 PO_ACTION events: 7 DEFER, 1 CANCEL_REVIEW, 3 RELEASE_NOW, 2 LATE_SUPPLY</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Scenario / what-if engine</h5><span class="m">re-run plans on versioned inputs</span></div>
         </div>
       </div>
@@ -268,8 +267,8 @@
       <div class="layer l-use">
         <div class="lname">CONTROL TOWER<small>consume · explore · explain</small></div>
         <div class="lbody">
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">19</span>AI/BI dashboard</h5><span class="t">Supply Chain Control Tower</span><span class="m">exec overview + per-twin pages, published on the SQL warehouse</span></div>
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">20</span>Genie space</h5><span class="m">natural-language Q&amp;A over twins + metric views</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">16</span>AI/BI dashboard</h5><span class="t">Supply Chain Control Tower</span><span class="m">exec overview + per-twin pages, published on the SQL warehouse</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">17</span>Genie space</h5><span class="m">natural-language Q&amp;A over the twin tables</span></div>
           <div class="node"><span class="st s-g"></span><h5>Twin Explorer app</h5><span class="t">twin-explorer (Databricks App)</span><span class="m">Streamlit · per-twin drilldowns · interactive network graph (streamlit-agraph) · on-behalf-of-user SQL auth</span></div>
         </div>
       </div>
@@ -279,7 +278,7 @@
       <div class="layer l-resp">
         <div class="lname">RESPOND<small>agentic orchestration</small></div>
         <div class="lbody">
-          <div class="node"><span class="st s-g"></span><h5><span class="nb">18</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store → monitoring.plan_versions · plan_of_record</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · committed plans of record: MRP baseline 2026-11-28 (SUPPLY, 429 lines) + finite schedule (PRODUCTION, 51 lines) · older baselines superseded / rejected</span></div>
+          <div class="node"><span class="st s-g"></span><h5><span class="nb">15</span>Plan-of-record &amp; scenario store</h5><span class="t">Lakebase plan_store (only copy)</span><span class="m">draft → simulated → recommended → approved → committed → monitored → superseded · committed plans of record: MRP baseline 2026-11-28 (SUPPLY, 429 lines) + finite schedule (PRODUCTION, 51 lines) · older baselines superseded / rejected</span></div>
           <div class="node planned"><span class="st s-r"></span><h5>Governed agent</h5><span class="t">UC-function tools</span><span class="m">diagnose · run scenario · draft PO expedite / reschedule · cite evidence · proposes draft plans into the store</span></div>
           <div class="node partial"><span class="st s-a"></span><h5>Human-in-the-loop gate</h5><span class="m">enforced in the store: <code>transition_plan()</code> allows approve / commit only by a human, with an append-only audit log · approval UI to build</span></div>
         </div>
@@ -297,8 +296,8 @@
         <h4>Platform</h4>
         <ul>
           <li><b>Unity Catalog</b> — governance, lineage, comments on every column</li>
-          <li><b>Delta</b> tables · views · metric views</li>
-          <li><b>Serverless jobs</b> — notebooks 00–20</li>
+          <li><b>Delta</b> tables · views</li>
+          <li><b>Serverless jobs</b> — notebooks 00–17</li>
           <li><b>SQL warehouse</b> — Serverless Starter (dashboard, Genie, app)</li>
           <li><b>Databricks Apps</b> — Twin Explorer</li>
           <li><b>Lakebase</b> — project <code>agentic-supply-chain</code>, plan store (1 CU, 5-min auto-suspend)</li>
@@ -328,7 +327,7 @@
 
   <!-- ================= 2. DAG ================= -->
   <h2 class="section-title"><span class="num">2</span>Build Pipeline &amp; Data Lineage</h2>
-  <p class="section-sub">Notebook dependency graph as executed in the 2026-10-30 refresh (one serverless multi-task run). Arrows show which outputs each step consumes. Boxes carry today's notebook numbers (renumbered 2026-12-04 to follow the run order). 18 (plan store, added 2026-11-11) runs after the planning engines and loads each new run as a plan version. The planning chain added later (13 distribution, 15 scheduler, 16 capacity pass, 17 deployment) is shown in section 3. 19 and 20 are one-time deploy steps for the dashboard and Genie space; they read the tables live and are not re-run on refresh.</p>
+  <p class="section-sub">Notebook dependency graph as executed in the 2026-10-30 refresh (one serverless multi-task run). Arrows show which outputs each step consumes. Boxes carry today's notebook numbers (renumbered 2026-12-04 to follow the run order). 15 (plan store, added 2026-11-11) runs after the planning engines and loads each new run as a plan version. The planning chain added later (12 distribution + deployment, 14 scheduler, 13 again as the capacity pass) is shown in section 3. 16 and 17 are one-time deploy steps for the dashboard and Genie space; they read the tables live and are not re-run on refresh.</p>
 
   <div class="dag-wrap">
     <svg viewBox="0 0 1220 495" width="100%" style="min-width:1000px" role="img" aria-label="Notebook dependency graph">
@@ -339,7 +338,7 @@
       <!-- column labels -->
       <g font-size="11" fill="#7c6b5b" font-weight="700" letter-spacing="1">
         <text x="20" y="20">SOURCE</text><text x="170" y="20">FOUNDATION</text><text x="330" y="20">FORECAST</text>
-        <text x="490" y="20">TWINS</text><text x="680" y="20">GRAPH · KPI · DETECT</text><text x="880" y="20">PLAN</text><text x="1060" y="20">CONSUME · RESPOND</text>
+        <text x="490" y="20">TWINS</text><text x="680" y="20">GRAPH · DETECT</text><text x="880" y="20">PLAN</text><text x="1060" y="20">CONSUME · RESPOND</text>
       </g>
 
       <!-- edges (drawn first) -->
@@ -360,9 +359,8 @@
         <path d="M288,300 C400,300 430,380 488,380"/>
         <!-- demand twin -> inventory twin -->
         <path d="M570,78 L570,122"/>
-        <!-- twins -> 09/10/13 -->
+        <!-- twins -> 09/10 -->
         <path d="M652,140 C665,140 665,90 678,90"/>
-        <path d="M652,220 C665,220 665,200 678,200"/>
         <path d="M652,300 C665,300 665,310 678,310"/>
         <path d="M652,60 C665,60 665,310 678,310"/>
         <path d="M652,380 C665,380 665,310 678,310"/>
@@ -376,8 +374,7 @@
         <path d="M878,180 C858,180 858,300 842,300" stroke-dasharray="4 3"/>
       </g>
       <g stroke="#2e7d52" stroke-width="1.6" fill="none" marker-end="url(#ar)" opacity=".85">
-        <path d="M842,200 C950,200 990,90 1058,90"/>
-        <path d="M842,200 C950,200 990,200 1058,200"/>
+        <path d="M652,220 C760,250 990,200 1058,200"/>
         <path d="M652,60 C760,30 980,40 1058,80" stroke-dasharray="3 3"/>
         <path d="M842,90 L1058,90"/>
       </g>
@@ -406,7 +403,7 @@
         <!-- forecast -->
         <rect x="328" y="170" width="120" height="60" rx="10" fill="#f0ebf8" stroke="#6b4bb0"/>
         <text x="388" y="192" text-anchor="middle" font-weight="700" fill="#43356b">02 · forecast</text>
-        <text x="388" y="208" text-anchor="middle" font-size="10" fill="#43356b">demandplan · accuracy</text>
+        <text x="388" y="208" text-anchor="middle" font-size="10" fill="#43356b">demandplan + backtest</text>
         <text x="388" y="222" text-anchor="middle" font-size="10" fill="#43356b">error_sets · ~14 min</text>
 
         <!-- twins -->
@@ -427,22 +424,19 @@
         <rect x="678" y="70" width="164" height="40" rx="9" fill="#e4f0f5" stroke="#2f6f8f"/>
         <text x="760" y="88" text-anchor="middle" font-weight="700" fill="#1f4f66">09 · relationship</text>
         <text x="760" y="103" text-anchor="middle" font-size="10" fill="#1f4f66">nodes · edges · BOM view</text>
-        <rect x="678" y="180" width="164" height="40" rx="9" fill="#e4f0f5" stroke="#2f6f8f"/>
-        <text x="760" y="198" text-anchor="middle" font-weight="700" fill="#1f4f66">10 · metric views</text>
-        <text x="760" y="213" text-anchor="middle" font-size="10" fill="#1f4f66">5 UC metric views</text>
         <rect x="678" y="290" width="164" height="40" rx="9" fill="#fbe7e4" stroke="#a1432f"/>
-        <text x="760" y="308" text-anchor="middle" font-weight="700" fill="#7a2018">11 · events</text>
-        <text x="760" y="323" text-anchor="middle" font-size="10" fill="#7a2018">25 cross-twin events</text>
+        <text x="760" y="308" text-anchor="middle" font-weight="700" fill="#7a2018">10 · events</text>
+        <text x="760" y="323" text-anchor="middle" font-size="10" fill="#7a2018">twin detections</text>
 
         <!-- plan -->
         <rect x="878" y="150" width="164" height="48" rx="9" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="960" y="171" text-anchor="middle" font-weight="700" fill="#33265e">12 · inventory policy</text>
+        <text x="960" y="171" text-anchor="middle" font-weight="700" fill="#33265e">11 · inventory policy</text>
         <text x="960" y="187" text-anchor="middle" font-size="10" fill="#33265e">conformal order-up-to</text>
         <rect x="878" y="282" width="164" height="48" rx="9" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="960" y="303" text-anchor="middle" font-weight="700" fill="#33265e">14 · MRP</text>
+        <text x="960" y="303" text-anchor="middle" font-weight="700" fill="#33265e">13 · MRP</text>
         <text x="960" y="319" text-anchor="middle" font-size="10" fill="#33265e">13-wk · BOM via nb 09 view</text>
         <rect x="878" y="380" width="164" height="44" rx="9" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="960" y="399" text-anchor="middle" font-weight="700" fill="#33265e">15 · finite scheduler</text>
+        <text x="960" y="399" text-anchor="middle" font-weight="700" fill="#33265e">14 · finite scheduler</text>
         <text x="960" y="414" text-anchor="middle" font-size="10" fill="#33265e">roaster + packing · changeovers</text>
         <text x="620" y="455" text-anchor="middle" font-size="10" fill="#6b4bb0">conformal error sets → safety stock</text>
 
@@ -451,17 +445,17 @@
         <text x="1133" y="85" text-anchor="middle" font-weight="700" fill="#1d5b3a">Twin Explorer app</text>
         <text x="1133" y="100" text-anchor="middle" font-size="10" fill="#1d5b3a">graph + drilldowns</text>
         <rect x="1058" y="176" width="150" height="48" rx="9" fill="#e6f4ec" stroke="#2e7d52"/>
-        <text x="1133" y="196" text-anchor="middle" font-weight="700" fill="#1d5b3a">19 · dashboard</text>
-        <text x="1133" y="212" text-anchor="middle" font-weight="700" fill="#1d5b3a">20 · Genie</text>
+        <text x="1133" y="196" text-anchor="middle" font-weight="700" fill="#1d5b3a">16 · dashboard</text>
+        <text x="1133" y="212" text-anchor="middle" font-weight="700" fill="#1d5b3a">17 · Genie</text>
         <rect x="1058" y="270" width="150" height="48" rx="9" fill="#fbeedd" stroke="#c9791b"/>
-        <text x="1133" y="290" text-anchor="middle" font-weight="700" fill="#8a5210">18 · plan store</text>
+        <text x="1133" y="290" text-anchor="middle" font-weight="700" fill="#8a5210">15 · plan store</text>
         <text x="1133" y="306" text-anchor="middle" font-size="10" fill="#8a5210">Lakebase · HITL gate</text>
         <rect x="1058" y="350" width="150" height="40" rx="9" fill="#fff" stroke="#c0392b" stroke-dasharray="5 4"/>
         <text x="1133" y="368" text-anchor="middle" font-weight="700" fill="#8e2018">Governed agent</text>
         <text x="1133" y="382" text-anchor="middle" font-size="10" fill="#8e2018">planned</text>
       </g>
 
-      <!-- 14 -> 18, agent -> store -->
+      <!-- 13 -> 15, agent -> store -->
       <path d="M1042,300 L1056,296" stroke="#6b4bb0" stroke-width="1.8" fill="none" marker-end="url(#arp)"/>
       <path d="M1133,350 L1133,320" stroke="#c9791b" stroke-width="1.6" fill="none" stroke-dasharray="4 3" marker-end="url(#ar)"/>
       <text x="1140" y="340" font-size="9.5" fill="#8a5210">proposes drafts</text>
@@ -487,7 +481,7 @@
   <!-- Figure 1: overview -->
   <div class="fig">
     <p class="fig-title"><span class="fn">Figure 1</span>One planning run, end to end</p>
-    <p class="fig-lead">Left to right is the order the notebooks run in. Each orange box is a limit the source system knows (or a governed override table supplies). The plan store at the end is where a human decides; nothing reaches suppliers, carriers or the shop floor without that step.</p>
+    <p class="fig-lead">Left to right is the order the notebooks run in. Each orange box is a limit the source system knows (or the governed <code>planning_config</code> table supplies). The plan store at the end is where a human decides; nothing reaches suppliers, carriers or the shop floor without that step.</p>
     <div class="fig-svg">
     <svg viewBox="0 0 1150 535" width="100%" style="min-width:1000px" role="img" aria-label="Planning loop overview">
       <defs>
@@ -502,14 +496,14 @@
         <rect x="205" y="40" width="160" height="80" rx="10" fill="#fbeedd" stroke="#c9791b" stroke-dasharray="5 3"/>
         <text x="285" y="58" text-anchor="middle" font-size="9.5" font-weight="700" letter-spacing="1" fill="#8a5210">CONSTRAINT</text>
         <text x="285" y="76" text-anchor="middle" font-weight="700" fill="#8a5210">Carrier capacity (kg/wk)</text>
-        <text x="285" y="92" text-anchor="middle" font-size="9.5" font-family="ui-monospace,Menlo,monospace" fill="#8a5210">carrier_capacity_overrides</text>
+        <text x="285" y="92" text-anchor="middle" font-size="9.5" font-family="ui-monospace,Menlo,monospace" fill="#8a5210">planning_config (CARRIER)</text>
         <text x="285" y="108" text-anchor="middle" font-size="10" fill="#8a5210">+ lanes, transit days, rates</text>
 
         <rect x="395" y="40" width="160" height="80" rx="10" fill="#f7ecd8" stroke="#b07d2b" stroke-dasharray="5 3"/>
         <text x="475" y="58" text-anchor="middle" font-size="9.5" font-weight="700" letter-spacing="1" fill="#7a5418">STATE</text>
         <text x="475" y="76" text-anchor="middle" font-weight="700" fill="#7a5418">Stock · open POs · BOM</text>
         <text x="475" y="92" text-anchor="middle" font-size="10" fill="#7a5418">from the twins</text>
-        <text x="475" y="108" text-anchor="middle" font-size="10" fill="#7a5418">+ nb 12 targets (S*, safety)</text>
+        <text x="475" y="108" text-anchor="middle" font-size="10" fill="#7a5418">+ nb 11 targets (S*, safety)</text>
 
         <rect x="585" y="40" width="160" height="80" rx="10" fill="#fbeedd" stroke="#c9791b" stroke-dasharray="5 3"/>
         <text x="665" y="58" text-anchor="middle" font-size="9.5" font-weight="700" letter-spacing="1" fill="#8a5210">CONSTRAINT</text>
@@ -520,7 +514,7 @@
         <rect x="775" y="40" width="160" height="80" rx="10" fill="#fbeedd" stroke="#c9791b" stroke-dasharray="5 3"/>
         <text x="855" y="58" text-anchor="middle" font-size="9.5" font-weight="700" letter-spacing="1" fill="#8a5210">CONSTRAINT</text>
         <text x="855" y="76" text-anchor="middle" font-weight="700" fill="#8a5210">Supplier limits</text>
-        <text x="855" y="92" text-anchor="middle" font-size="9.5" font-family="ui-monospace,Menlo,monospace" fill="#8a5210">supplier_constraints</text>
+        <text x="855" y="92" text-anchor="middle" font-size="9.5" font-family="ui-monospace,Menlo,monospace" fill="#8a5210">planning_config (SUPPLIER)</text>
         <text x="855" y="108" text-anchor="middle" font-size="10" fill="#8a5210">capacity · MOQ · lead time</text>
       </g>
       <g stroke="#c9791b" stroke-width="1.6" fill="none" marker-end="url(#lpA)">
@@ -537,32 +531,32 @@
         <text x="95" y="264" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#43356b">demandplan</text>
 
         <rect x="205" y="185" width="160" height="100" rx="11" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="285" y="208" text-anchor="middle" font-weight="700" fill="#33265e">13 · Distribution plan</text>
+        <text x="285" y="208" text-anchor="middle" font-weight="700" fill="#33265e">12 · Distribution plan</text>
         <text x="285" y="227" text-anchor="middle" font-size="10.5" fill="#33265e">book shipments within</text>
         <text x="285" y="242" text-anchor="middle" font-size="10.5" fill="#33265e">carrier capacity</text>
         <text x="285" y="264" text-anchor="middle" font-size="9.5" font-family="ui-monospace,Menlo,monospace" fill="#33265e">distribution_plan</text>
 
         <rect x="395" y="185" width="160" height="100" rx="11" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="475" y="208" text-anchor="middle" font-weight="700" fill="#33265e">14 · MRP</text>
+        <text x="475" y="208" text-anchor="middle" font-weight="700" fill="#33265e">13 · MRP</text>
         <text x="475" y="227" text-anchor="middle" font-size="10.5" fill="#33265e">net stock + open POs,</text>
         <text x="475" y="242" text-anchor="middle" font-size="10.5" fill="#33265e">explode the BOM</text>
         <text x="475" y="264" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">mrp_plan</text>
 
         <rect x="585" y="185" width="160" height="100" rx="11" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="665" y="208" text-anchor="middle" font-weight="700" fill="#33265e">15 · Finite schedule</text>
+        <text x="665" y="208" text-anchor="middle" font-weight="700" fill="#33265e">14 · Finite schedule</text>
         <text x="665" y="227" text-anchor="middle" font-size="10.5" fill="#33265e">fit orders on roaster</text>
         <text x="665" y="242" text-anchor="middle" font-size="10.5" fill="#33265e">+ packing capacity</text>
         <text x="665" y="264" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">production_schedule</text>
 
         <rect x="775" y="185" width="160" height="100" rx="11" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="855" y="208" text-anchor="middle" font-weight="700" fill="#33265e">16 · Capacity pass</text>
+        <text x="855" y="208" text-anchor="middle" font-weight="700" fill="#33265e">13 · Capacity pass</text>
         <text x="855" y="227" text-anchor="middle" font-size="10.5" fill="#33265e">re-net on the schedule,</text>
         <text x="855" y="242" text-anchor="middle" font-size="10.5" fill="#33265e">source within suppliers</text>
         <text x="855" y="262" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">mrp_plan (feasible)</text>
-        <text x="855" y="276" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">po_actions</text>
+        <text x="855" y="276" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">PO_ACTION events</text>
 
         <rect x="965" y="185" width="160" height="100" rx="11" fill="#ece7f6" stroke="#4f3a8a"/>
-        <text x="1045" y="208" text-anchor="middle" font-weight="700" fill="#33265e">17 · Deployment</text>
+        <text x="1045" y="208" text-anchor="middle" font-weight="700" fill="#33265e">12 · Deployment</text>
         <text x="1045" y="227" text-anchor="middle" font-size="10.5" fill="#33265e">share what can ship</text>
         <text x="1045" y="242" text-anchor="middle" font-size="10.5" fill="#33265e">fairly across sites</text>
         <text x="1045" y="264" text-anchor="middle" font-size="10" font-family="ui-monospace,Menlo,monospace" fill="#33265e">distribution_plan</text>
@@ -579,7 +573,7 @@
       <!-- outer loop -->
       <g font-size="12">
         <rect x="395" y="390" width="160" height="70" rx="11" fill="#fbe7e4" stroke="#a1432f"/>
-        <text x="475" y="412" text-anchor="middle" font-weight="700" fill="#7a2018">11 · Events · monitor</text>
+        <text x="475" y="412" text-anchor="middle" font-weight="700" fill="#7a2018">10 · Events · monitor</text>
         <text x="475" y="430" text-anchor="middle" font-size="10.5" fill="#7a2018">execution vs plan, new risks</text>
         <text x="475" y="446" text-anchor="middle" font-size="10.5" fill="#7a2018">dashboard · Genie · app</text>
 
@@ -589,7 +583,7 @@
         <text x="760" y="446" text-anchor="middle" font-size="10.5" fill="#8e2018">draft actions</text>
 
         <rect x="965" y="390" width="160" height="70" rx="11" fill="#fbeedd" stroke="#c9791b"/>
-        <text x="1045" y="412" text-anchor="middle" font-weight="700" fill="#8a5210">18 · Plan store</text>
+        <text x="1045" y="412" text-anchor="middle" font-weight="700" fill="#8a5210">15 · Plan store</text>
         <text x="1045" y="430" text-anchor="middle" font-size="10.5" fill="#8a5210">versions; a human</text>
         <text x="1045" y="446" text-anchor="middle" font-size="10.5" fill="#8a5210">approves and commits</text>
       </g>
@@ -614,7 +608,7 @@
       </g>
     </svg>
     </div>
-    <p class="fig-cap">Run order: <code>13 → 14 → 15 → 16 → 17 → 18</code>. Distribution comes first because it decides <em>when</em> finished goods must be ready; MRP then knows when to make them, the scheduler when the lines can make them, and the capacity pass what to buy and when.</p>
+    <p class="fig-cap">Run order: <code>12 → 13 → 14 → 13 (capacity pass) → 12 (deploy) → 15</code>. Distribution comes first because it decides <em>when</em> finished goods must be ready; MRP then knows when to make them, the scheduler when the lines can make them, and the capacity pass what to buy and when.</p>
   </div>
 
   <!-- Figure 2: propagation swimlanes -->
@@ -642,14 +636,14 @@
       </g>
       <!-- row labels, both panels -->
       <g font-size="11.5" fill="#3b2415">
-        <text x="10" y="80" font-weight="700">Shipment</text><text x="10" y="94" font-size="10" fill="#7c6b5b">nb 13</text>
-        <text x="10" y="140" font-weight="700">Finished goods</text><text x="10" y="154" font-size="10" fill="#7c6b5b">nb 14 demand</text>
-        <text x="10" y="200" font-weight="700">Production</text><text x="10" y="214" font-size="10" fill="#7c6b5b">nb 15</text>
-        <text x="10" y="260" font-weight="700">Purchasing</text><text x="10" y="274" font-size="10" fill="#7c6b5b">nb 16 capacity pass</text>
-        <text x="590" y="80" font-weight="700">Shipment</text><text x="590" y="94" font-size="10" fill="#7c6b5b">nb 13</text>
-        <text x="590" y="140" font-weight="700">Finished goods</text><text x="590" y="154" font-size="10" fill="#7c6b5b">nb 14 demand</text>
-        <text x="590" y="200" font-weight="700">Production</text><text x="590" y="214" font-size="10" fill="#7c6b5b">nb 15</text>
-        <text x="590" y="260" font-weight="700">Purchasing</text><text x="590" y="274" font-size="10" fill="#7c6b5b">nb 16 capacity pass</text>
+        <text x="10" y="80" font-weight="700">Shipment</text><text x="10" y="94" font-size="10" fill="#7c6b5b">nb 12</text>
+        <text x="10" y="140" font-weight="700">Finished goods</text><text x="10" y="154" font-size="10" fill="#7c6b5b">nb 13 demand</text>
+        <text x="10" y="200" font-weight="700">Production</text><text x="10" y="214" font-size="10" fill="#7c6b5b">nb 14</text>
+        <text x="10" y="260" font-weight="700">Purchasing</text><text x="10" y="274" font-size="10" fill="#7c6b5b">nb 13 capacity pass</text>
+        <text x="590" y="80" font-weight="700">Shipment</text><text x="590" y="94" font-size="10" fill="#7c6b5b">nb 12</text>
+        <text x="590" y="140" font-weight="700">Finished goods</text><text x="590" y="154" font-size="10" fill="#7c6b5b">nb 13 demand</text>
+        <text x="590" y="200" font-weight="700">Production</text><text x="590" y="214" font-size="10" fill="#7c6b5b">nb 14</text>
+        <text x="590" y="260" font-weight="700">Purchasing</text><text x="590" y="274" font-size="10" fill="#7c6b5b">nb 13 capacity pass</text>
       </g>
       <g font-size="9.5" fill="#9a8a7a" font-style="italic">
         <text x="10" y="113">↓ needed that week</text><text x="10" y="173">↓ finish the week before</text><text x="10" y="233">↓ parts needed at start</text>
@@ -711,7 +705,7 @@
       </g>
     </svg>
     </div>
-    <p class="fig-cap">Production finishes the week before the goods are needed because MRP receipts are available at the start of their week. The same mechanics apply to a production limit (nb 15 moving orders) or a supplier limit (the capacity pass moving or splitting purchases): every engine only moves quantities in time or flags them, and the next engine plans on the moved quantities.</p>
+    <p class="fig-cap">Production finishes the week before the goods are needed because MRP receipts are available at the start of their week. The same mechanics apply to a production limit (nb 14 moving orders) or a supplier limit (the capacity pass moving or splitting purchases): every engine only moves quantities in time or flags them, and the next engine plans on the moved quantities.</p>
   </div>
 
   <!-- Figure 3: fallback ladders -->
@@ -720,8 +714,8 @@
     <p class="fig-lead">Every engine tries the cheapest fix first and only then lets something slip. What finally slips becomes an event with an owner.</p>
     <div class="ladders">
       <div class="ladder">
-        <h5>Carrier full · nb 13</h5>
-        <div class="src">Limit: <code>carrier_capacity_overrides</code> (kg per week; demo values)</div>
+        <h5>Carrier full · nb 12</h5>
+        <div class="src">Limit: carrier rows of <code>planning_config</code> (kg per week; demo values)</div>
         <div class="step ok"><span class="k">1</span>Usual carrier for the site, in the planned week</div>
         <div class="step alt"><span class="k">2</span>Ship early: same carrier, up to <code>dist_max_pull_forward_weeks</code> earlier (<code>PULLED_EARLY</code>)</div>
         <div class="step alt"><span class="k">3</span>Another carrier on the lane that is as fast or faster, cheapest first</div>
@@ -730,7 +724,7 @@
         <div class="emits">Events: <code>CARRIER_OVERLOAD</code>, <code>LATE_DELIVERY</code> → Logistics Planner</div>
       </div>
       <div class="ladder">
-        <h5>Line full · nb 15</h5>
+        <h5>Line full · nb 14</h5>
         <div class="src">Limit: work-centre minutes × utilisation, changeovers from <code>setupmatrix</code></div>
         <div class="step ok"><span class="k">1</span>The week before MRP needs the goods</div>
         <div class="step alt"><span class="k">2</span>Up to <code>sched_max_pull_forward_weeks</code> earlier, setup groups already running first</div>
@@ -739,13 +733,13 @@
         <div class="emits">Events: <code>CAPACITY_OVERLOAD</code>, <code>LATE_PRODUCTION</code> → Production Planner</div>
       </div>
       <div class="ladder">
-        <h5>Supplier full · nb 16 capacity pass</h5>
-        <div class="src">Limit: <code>supplier_constraints</code> (capacity, MOQ, multiple, lead time; demo values)</div>
+        <h5>Supplier full · nb 13 capacity pass</h5>
+        <div class="src">Limit: supplier limits on <code>procurement_twin_current</code> (capacity, MOQ, multiple from <code>planning_config</code>; lead time; demo values)</div>
         <div class="step ok"><span class="k">1</span>Cheapest active supplier that delivers on time, rounded to MOQ / multiple</div>
         <div class="step alt"><span class="k">2</span>Split the rest to the next supplier</div>
         <div class="step alt"><span class="k">3</span>Order earlier, in a week with spare capacity</div>
         <div class="step bad"><span class="k">4</span>Arrives late: <b>LATE_SUPPLY</b> + <code>shortage_qty</code></div>
-        <div class="emits">Events: <code>PO_RESCHEDULE</code>, <code>MATERIAL_SHORTAGE</code> → Buyer</div>
+        <div class="emits">Events: <code>PO_ACTION</code>, <code>MATERIAL_SHORTAGE</code> → Buyer</div>
       </div>
     </div>
   </div>
@@ -801,13 +795,13 @@
       </g>
     </svg>
     </div>
-    <p class="fig-cap">The 1-week tolerance is <code>po_reschedule_tolerance_weeks</code> in <code>planning_config</code>. Requirements not covered by open POs become planned purchases with a supplier and release week: <code>RELEASE_NOW</code>, <code>NEW_PO</code>, or <code>LATE_SUPPLY</code> when even ordering today is too late. All of these are recommendations in <code>po_actions</code>; nothing is sent to a supplier.</p>
+    <p class="fig-cap">The 1-week tolerance is <code>po_reschedule_tolerance_weeks</code> in <code>planning_config</code>. Requirements not covered by open POs become planned purchases with a supplier and release week: <code>RELEASE_NOW</code>, <code>NEW_PO</code>, or <code>LATE_SUPPLY</code> when even ordering today is too late. Planned purchases are stored per week in <code>mrp_plan.supplier_allocations</code>; messages that need action (all but on-time lines and routine <code>NEW_PO</code>) become <code>PO_ACTION</code> events. All are recommendations; nothing is sent to a supplier.</p>
   </div>
 
   <!-- Figure 5: evidence -->
   <div class="fig">
     <p class="fig-title"><span class="fn">Figure 5</span>Does it really propagate? Two input-change tests</p>
-    <p class="fig-lead">Both tests changed only input data (override tables and twin copies in a scratch schema) and re-ran the same notebooks. No engine code references a specific supplier, carrier or material.</p>
+    <p class="fig-lead">Both tests changed only input data (limit rows and twin copies in a scratch schema) and re-ran the same notebooks. No engine code references a specific supplier, carrier or material.</p>
     <div class="grid2">
       <div class="card c-plan">
         <h4>Carrier capacity cut <span class="tag ta">distribution → production → POs</span></h4>
@@ -842,7 +836,7 @@
         <marker id="lpX" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
       </defs>
       <g font-size="12" text-anchor="middle">
-        <rect x="15" y="30" width="190" height="56" rx="11" fill="#ece7f6" stroke="#4f3a8a"/><text x="110" y="54" font-weight="700" fill="#33265e">Engine run</text><text x="110" y="72" font-size="10.5" fill="#33265e">nb 13–17 → nb 18</text>
+        <rect x="15" y="30" width="190" height="56" rx="11" fill="#ece7f6" stroke="#4f3a8a"/><text x="110" y="54" font-weight="700" fill="#33265e">Engine run</text><text x="110" y="72" font-size="10.5" fill="#33265e">nb 12–14 → nb 15</text>
         <rect x="255" y="30" width="190" height="56" rx="11" fill="#fff" stroke="#8b6f57"/><text x="350" y="54" font-weight="700" fill="#3b2415">recommended</text><text x="350" y="72" font-size="10.5" fill="#7c6b5b">older ones superseded</text>
         <rect x="495" y="30" width="190" height="56" rx="11" fill="#e6f4ec" stroke="#2e7d52"/><text x="590" y="54" font-weight="700" fill="#1d5b3a">approved</text><text x="590" y="72" font-size="10.5" fill="#1d5b3a">human only</text>
         <rect x="735" y="30" width="190" height="56" rx="11" fill="#e6f4ec" stroke="#2e7d52"/><text x="830" y="54" font-weight="700" fill="#1d5b3a">committed</text><text x="830" y="72" font-size="10.5" fill="#1d5b3a">plan of record (one per type)</text>
@@ -862,13 +856,13 @@
     </div>
     <p class="fig-cap" style="margin-bottom:4px">Three guards keep the steps of one run consistent, so a stale input never silently mixes into a newer plan:</p>
     <div class="guards">
-      <div class="guard"><b>MRP ↔ distribution</b>nb 14 uses the ship weeks in <code>distribution_plan</code> only if it was built on the current forecast (<code>demand_refresh_id</code>); otherwise it prints "stale" and plans on the forecast.</div>
-      <div class="guard"><b>Plan store ↔ capacity pass</b>nb 18 loads the feasible pass of <code>mrp_plan</code> as the SUPPLY plan only if it was built on the current unconstrained run (and nb 14 clears the table on every new run); otherwise it falls back to the unconstrained pass.</div>
-      <div class="guard"><b>Deployment ↔ supply</b>nb 13 deploy mode stops unless the feasible MRP pass was built on this distribution run (<code>distribution_refresh_id</code>).</div>
+      <div class="guard"><b>MRP ↔ distribution</b>nb 13 uses the ship weeks in <code>distribution_plan</code> only if it was built on the current forecast (<code>demand_refresh_id</code>); otherwise it prints "stale" and plans on the forecast.</div>
+      <div class="guard"><b>Plan store ↔ capacity pass</b>nb 15 loads the feasible pass of <code>mrp_plan</code> as the SUPPLY plan only if it was built on the current unconstrained run (and nb 13 clears the table on every new run); otherwise it falls back to the unconstrained pass.</div>
+      <div class="guard"><b>Deployment ↔ supply</b>nb 12 deploy mode stops unless the feasible MRP pass was built on this distribution run (<code>distribution_refresh_id</code>).</div>
     </div>
   </div>
 
-  <div class="note"><b>What the loop does not do yet.</b> It is one pass: a shortage found by the capacity pass or a deployment shortfall is reported and routed to an owner, but does not trigger a second scheduling round. Each engine is a transparent heuristic, not an optimiser over all constraints at once. Supplier and carrier limits are demo values in governed override tables until real master data is loaded. The agent (Step 9) will sit on this loop: read the events, run a what-if, draft the change, and ask a human to approve it in the plan store.</div>
+  <div class="note"><b>What the loop does not do yet.</b> It is one pass: a shortage found by the capacity pass or a deployment shortfall is reported and routed to an owner, but does not trigger a second scheduling round. Each engine is a transparent heuristic, not an optimiser over all constraints at once. Supplier and carrier limits are demo values in <code>planning_config</code> until real master data is loaded. The agent (Step 9) will sit on this loop: read the events, run a what-if, draft the change, and ask a human to approve it in the plan store.</div>
 
   <!-- ================= 4. LAYER DETAILS ================= -->
   <h2 class="section-title"><span class="num">4</span>Layer Details</h2>
@@ -888,7 +882,7 @@
       <h4>Foundation &amp; config <span class="tag tg">nb 00 · 01 · 03</span></h4>
       <p>Creates the derived schema, profiles every source role before any modelling, and seeds the single registry of business/policy parameters.</p>
       <ul>
-        <li><code>planning_config</code>: service level, review period, MOQ, holding / ordering cost, detection thresholds.</li>
+        <li><code>planning_config</code>: service level, review period, MOQ, holding / ordering cost, detection thresholds, plus supplier (<code>SUPPLIER_MATERIAL</code>) and carrier (<code>CARRIER</code>) limits the source lacks, never overwritten.</li>
         <li>Resolution: most-specific scope wins (<code>MATERIAL</code> &gt; <code>MATERIAL_GROUP</code> &gt; <code>PLANT</code> &gt; <code>GLOBAL</code>).</li>
         <li>Data-derived params (lead time, demand stats) stay in the twins.</li>
       </ul>
@@ -898,7 +892,7 @@
       <p>Per material × plant × channel weekly forecast from sales history with <code>statsforecast</code> AutoETS (seasonal-naive moving-average fallback for short series).</p>
       <ul>
         <li>Versioned: each run demotes the previous <code>IsCurrentVersion</code> and appends.</li>
-        <li>Rolling-origin backtest → <code>demand_forecast_accuracy</code> (WMAPE, bias, PI coverage).</li>
+        <li>Rolling-origin backtest → <code>Backtest*</code> columns on <code>demandplan</code> (WMAPE, bias, MAE, PI coverage per series).</li>
         <li>Cumulative h-step errors → <code>demand_forecast_error_sets</code> for conformal safety stock.</li>
       </ul>
     </div>
@@ -912,26 +906,26 @@
       </ul>
     </div>
     <div class="card c-sem">
-      <h4>Relationship &amp; semantic layer <span class="tag tg">nb 09 · 10</span></h4>
-      <p>Views first: the twins become one typed graph, and every KPI has exactly one governed definition.</p>
+      <h4>Relationship layer <span class="tag tg">nb 09</span></h4>
+      <p>Views first: the twins become one typed graph, plus a planning-grade BOM.</p>
       <ul>
         <li>Nodes coloured GREEN / AMBER / RED by twin status; 7 edge types.</li>
         <li><code>v_material_bom_edges</code> preserves qty / scrap / UoM for MRP.</li>
-        <li>Metric views separate dimensions from measures (<code>MEASURE()</code>).</li>
+        <li>KPIs are computed over the twins in the dashboard and Genie (no separate metric views; nothing else read them).</li>
       </ul>
     </div>
     <div class="card c-det">
-      <h4>Detect — events <span class="tag tg">nb 11</span></h4>
+      <h4>Detect — events <span class="tag tg">nb 10</span></h4>
       <p>A thin, deterministic detection layer: one shared inbox across all twins instead of five event models.</p>
       <ul>
-        <li>Types from the twins: supplier risk / low OTIF, bottleneck / low yield, fulfillment risk / low fill, forecast drift. The planning engines add their own types (nb 12 stockout / low cover / overstock with the recommended action, nb 13–17 planning exceptions).</li>
+        <li>Types from the twins: supplier risk / low OTIF, bottleneck / low yield, fulfillment risk / low fill, forecast drift. The planning engines add their own types (nb 11 stockout / low cover / overstock with the recommended action, nb 12 / 13 / 14 planning exceptions).</li>
         <li>One rule: each notebook replaces only its own event types, so any notebook can be re-run alone.</li>
-        <li>Each row: entity, metric vs threshold, severity, owner, source table, <code>recommended_action</code>.</li>
-        <li>Mutable status / owner / notes live in Lakebase <code>event_workflow</code> (nb 18), so planner edits survive re-runs (event ids are deterministic).</li>
+        <li>Each row: entity, metric vs threshold, severity, owner, source table, <code>recommended_action</code>, and <code>attrs_json</code> for structured details.</li>
+        <li>Mutable status / owner / notes live in Lakebase <code>event_workflow</code> (nb 15), so planner edits survive re-runs (event ids are deterministic).</li>
       </ul>
     </div>
     <div class="card c-plan">
-      <h4>Plan — inventory policy <span class="tag tg">nb 12</span></h4>
+      <h4>Plan — inventory policy <span class="tag tg">nb 11</span></h4>
       <p>Distribution-free order-up-to policy for independent-demand items: <code>S* = μ<sub>X</sub> + SS</code>, with <code>SS</code> the split-conformal quantile of cumulative P-step forecast errors.</p>
       <ul>
         <li><code>replenishment_mode</code>: <code>PO</code> (supplier lead time), <code>PRODUCTION</code> (production lead time), <code>MRP_DEPENDENT</code> (handed to MRP).</li>
@@ -940,54 +934,54 @@
       </ul>
     </div>
 <div class="card c-plan">
-      <h4>Plan — distribution + deployment <span class="tag tg">nb 13</span></h4>
+      <h4>Plan — distribution + deployment <span class="tag tg">nb 12</span></h4>
       <p>Plans shipments from plant 1000 to the shipped-channel sites within weekly carrier capacity, then checks what the capacity-feasible supply can actually ship.</p>
       <ul>
-        <li><b>Plan mode</b> (before nb 14): channel 20 forecast split by each site's historical share and service level; weight per unit, lanes, transit days and rates from gold; capacity in kg from <code>carrier_capacity_overrides</code> (demo values).</li>
+        <li><b>Plan mode</b> (before nb 13): channel 20 forecast split by each site's historical share and service level; weight per unit, lanes, transit days and rates from gold; capacity in kg from the carrier rows of <code>planning_config</code> (demo values).</li>
         <li>When the usual carrier is full: ship up to <code>dist_max_pull_forward_weeks</code> earlier → switch to an equally fast or faster carrier, cheapest first → late → <code>UNSHIPPED</code> at the end of the horizon.</li>
-        <li>Writes <code>distribution_plan</code> (nb 14 reads its ship weeks as finished-goods demand) and the carrier rows of <code>resource_load</code>, plus <code>CARRIER_OVERLOAD</code> / <code>LATE_DELIVERY</code> events.</li>
-        <li><b>Deploy mode</b> (nb 17, after the capacity pass): fair-share fill rate per week from the new shortage in the feasible MRP pass → fill rate / allocated / shortfall columns on the same <code>distribution_plan</code> rows and <code>ALLOCATION_SHORTFALL</code> events. Shortfalls are reported, not re-planned.</li>
-        <li>Current run: standard carrier needed at 104–107% of 450 kg every week; earlier weeks are equally full, so 333 kg moves to express (£482 extra freight); nothing late, deployment fills 100%. nb 18 loads it as a <code>DISTRIBUTION</code> plan version.</li>
+        <li>Writes <code>distribution_plan</code> (nb 13 reads its ship weeks as finished-goods demand) plus <code>CARRIER_OVERLOAD</code> (weekly kg in <code>attrs_json</code>) / <code>LATE_DELIVERY</code> events.</li>
+        <li><b>Deploy mode</b> (second run, after the capacity pass): fair-share fill rate per week from the new shortage in the feasible MRP pass → fill rate / allocated / shortfall columns on the same <code>distribution_plan</code> rows and <code>ALLOCATION_SHORTFALL</code> events. Shortfalls are reported, not re-planned.</li>
+        <li>Current run: standard carrier needed at 104–107% of 450 kg every week; earlier weeks are equally full, so 333 kg moves to express (£482 extra freight); nothing late, deployment fills 100%. nb 15 loads it as a <code>DISTRIBUTION</code> plan version.</li>
       </ul>
     </div>
     <div class="card c-plan">
-      <h4>Plan — MRP <span class="tag tg">nb 14</span></h4>
-      <p>Time-phased weekly MRP over 13 weeks that re-applies nb 12's lead-time-sized policy week by week, then explodes planned production through the BOM.</p>
+      <h4>Plan — MRP <span class="tag tg">nb 13</span></h4>
+      <p>Time-phased weekly MRP over 13 weeks that re-applies nb 11's lead-time-sized policy week by week, then explodes planned production through the BOM.</p>
       <ul>
         <li>Low-level coded: parents before components; components get gross requirements from parent releases.</li>
         <li>Open purchase orders arrive as dated scheduled receipts in their due week (overdue ones in week 1), from <code>procurement_open_receipts</code>.</li>
-        <li>Week 1 matches nb 12's "order now?" decision unless an open PO is due later in the horizon.</li>
-        <li>Infinite capacity; nb 15 then checks the <code>PRODUCTION</code> orders against roaster and packing capacity.</li>
-        <li>Shipped finished goods are needed in the week nb 13 plans to ship them (<code>distribution_plan</code>), when that plan was built on the current forecast; otherwise the forecast week is used.</li>
-        <li><b>Capacity pass</b> (nb 16: <code>capacity_pass=true</code>, after nb 15): production fixed to the finite schedule, components re-netted, purchases sourced against <code>supplier_constraints</code> (cheapest supplier that can deliver on time with capacity left; MOQ / multiple; split when one is full; otherwise late = shortage) → <code>mrp_plan</code> rows with <code>pass = 'feasible'</code>.</li>
-        <li><b>PO messages</b> → <code>po_actions</code>: open PO lines matched to the week they are really needed (<code>EXPEDITE</code> / <code>DEFER</code> / <code>CANCEL_REVIEW</code> / <code>OK</code>) and planned purchases with supplier and release week (<code>RELEASE_NOW</code> / <code>NEW_PO</code> / <code>LATE_SUPPLY</code>), plus <code>PO_RESCHEDULE</code> / <code>MATERIAL_SHORTAGE</code> events. Recommendations only.</li>
+        <li>Week 1 matches nb 11's "order now?" decision unless an open PO is due later in the horizon.</li>
+        <li>Infinite capacity; nb 14 then checks the <code>PRODUCTION</code> orders against roaster and packing capacity.</li>
+        <li>Shipped finished goods are needed in the week nb 12 plans to ship them (<code>distribution_plan</code>), when that plan was built on the current forecast; otherwise the forecast week is used.</li>
+        <li><b>Capacity pass</b> (second run, <code>capacity_pass=true</code>, after nb 14): production fixed to the finite schedule, components re-netted, purchases sourced against the supplier limits on <code>procurement_twin_current</code> (cheapest supplier that can deliver on time with capacity left; MOQ / multiple; split when one is full; otherwise late = shortage) → <code>mrp_plan</code> rows with <code>pass = 'feasible'</code>.</li>
+        <li><b>PO messages</b>: planned purchases with supplier and release week in <code>mrp_plan.supplier_allocations</code>; open PO lines matched to the week they are really needed. Those that need action (<code>EXPEDITE</code> / <code>DEFER</code> / <code>CANCEL_REVIEW</code>, <code>RELEASE_NOW</code> / <code>LATE_SUPPLY</code>) become <code>PO_ACTION</code> events, plus <code>MATERIAL_SHORTAGE</code> events. Recommendations only.</li>
         <li>Outputs projected on-hand, planned receipts and lead-time-offset releases.</li>
       </ul>
     </div>
     <div class="card c-plan">
-      <h4>Plan — finite-capacity schedule <span class="tag tg">nb 15</span></h4>
+      <h4>Plan — finite-capacity schedule <span class="tag tg">nb 14</span></h4>
       <p>Schedules MRP's planned production on the ROASTER and PACKING lines within capacity, with sequence-dependent changeovers.</p>
       <ul>
         <li>Each weekly MRP receipt is split into typical-size orders (median historical order quantity); each order costs the routing's full <code>CapacityLoadMinutes</code>.</li>
         <li>An order for MRP receipt week <i>t</i> must finish in week <i>t</i> − 1 (receipts are available at the start of the week) and may start up to <code>sched_max_pull_forward_weeks</code> earlier.</li>
         <li>Week by week: due orders first, then orders from an over-capacity upcoming week are pulled forward; what doesn't fit is late.</li>
         <li>Setup groups in a week run in the least-changeover order (<code>setupmatrix</code>); decaf goes last because entering it needs a full cleandown.</li>
-        <li>Writes <code>production_schedule</code>, the work-centre rows of <code>resource_load</code> and <code>CAPACITY_OVERLOAD</code> / <code>LATE_PRODUCTION</code> events; nb 18 loads it as a <code>PRODUCTION</code> plan version.</li>
-        <li>Heuristic v1: no holidays, roast → pack linked only at week level. Late production flows back into purchasing through the nb 16 capacity pass. OR-Tools CP-SAT is the upgrade path.</li>
+        <li>Writes <code>production_schedule</code> and <code>CAPACITY_OVERLOAD</code> (weekly load in <code>attrs_json</code>) / <code>LATE_PRODUCTION</code> events; nb 15 loads it as a <code>PRODUCTION</code> plan version.</li>
+        <li>Heuristic v1: no holidays, roast → pack linked only at week level. Late production flows back into purchasing through the nb 13 capacity pass. OR-Tools CP-SAT is the upgrade path.</li>
       </ul>
     </div>
         <div class="card c-use">
-      <h4>Control tower <span class="tag tg">nb 19 · 20 · app</span></h4>
+      <h4>Control tower <span class="tag tg">nb 16 · 17 · app</span></h4>
       <p>Three ways in, all on the same governed tables and the same SQL warehouse.</p>
       <ul>
         <li><b>AI/BI dashboard</b> — executive + per-twin pages.</li>
-        <li><b>Genie</b> — natural-language questions over twins and metric views.</li>
+        <li><b>Genie</b> — natural-language questions over the twin tables.</li>
         <li><b>Twin Explorer</b> — Streamlit app with per-twin filters, time-series drilldowns and the material-centric network graph; queries run as the signed-in user so UC permissions apply.</li>
       </ul>
     </div>
     <div class="card c-resp">
-      <h4>Plan-of-record store <span class="tag tg">nb 18</span></h4>
-      <p>Lakebase (Postgres) holds mutable plan state and is the system of record; every run writes two Delta snapshots from it (<code>monitoring.plan_versions</code>, <code>monitoring.plan_of_record</code>) for analytics and the agent.</p>
+      <h4>Plan-of-record store <span class="tag tg">nb 15</span></h4>
+      <p>Lakebase (Postgres) holds mutable plan state and is the system of record and the only copy of plan versions; the app and the agent read it through Postgres (register it in Unity Catalog to query it from SQL).</p>
       <ul>
         <li>Tables: <code>scenario</code>, <code>plan_version</code>, <code>plan_line</code> (+ planner overrides), <code>plan_transition_log</code> (append-only), <code>event_workflow</code>, plus <code>plan_status</code> / <code>allowed_transition</code>. The agent's tool-call log is added with the agent.</li>
         <li>Lifecycle stored as data; all changes go through <code>transition_plan()</code>, which only lets a human approve, commit, reject or roll back.</li>
@@ -999,36 +993,27 @@
 
   <!-- ================= 5. TABLE INVENTORY ================= -->
   <h2 class="section-title"><span class="num">5</span>Derived Object Inventory</h2>
-  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild, the plan store added on 2026-11-11, the 2026-11-12 re-run of the planning chain (today's nb 03, 06, 11, 12, 14, 18) that added dated open-PO receipts, the 2026-11-28 run that added the finite-capacity scheduler (nb 15), the 2026-12-03 runs that added supplier constraints, the MRP capacity pass, PO messages and the distribution plan (nb 13), and the 2026-12-04 consolidation (one table per grain: 11 planning tables → 7, plan-store copies 7 tables + 2 views → 2 tables).</p>
+  <p class="section-sub">Everything in <code>mickmickstableawscoff_catalog.monitoring</code> after the 2026-10-30 rebuild, the plan store added on 2026-11-11, the 2026-11-12 re-run of the planning chain (today's nb 03, 06, 10, 11, 13, 15) that added dated open-PO receipts, the 2026-11-28 run that added the finite-capacity scheduler (nb 14), the 2026-12-03 runs that added supplier constraints, the MRP capacity pass, PO messages and the distribution plan (nb 12), and the 2026-12-04 simplification: 36 objects → 22 (19 tables, 3 views). Metric views, override tables, the resolved-config view, the supplier-constraint, PO-message, resource-load and accuracy tables and the plan-store Delta copies were folded into the tables below or dropped.</p>
 
   <table>
     <thead><tr><th style="width:26%">Object</th><th style="width:9%">Type</th><th style="width:7%">Built by</th><th class="num" style="width:9%">Rows</th><th>Grain &amp; purpose</th></tr></thead>
     <tbody>
-      <tr><td><code>planning_config</code> / <code>v_resolved_config</code></td><td>table / view</td><td>nb 03</td><td class="num">20</td><td>Key–value policy parameters with scoped overrides.</td></tr>
-      <tr><td><code>demandplan</code></td><td>table</td><td>nb 02</td><td class="num">429</td><td>Current forecast version: material × plant × channel × week (13 weeks).</td></tr>
-      <tr><td><code>demand_forecast_accuracy</code></td><td>table</td><td>nb 02</td><td class="num">138</td><td>Backtest accuracy per series and forecast version (33 series in the current version; WMAPE, MAE, bias, PI coverage).</td></tr>
+      <tr><td><code>planning_config</code></td><td>table</td><td>nb 03</td><td class="num">75</td><td>Key–value policy parameters with scoped overrides (21 GLOBAL), plus supplier limits (51 <code>SUPPLIER_MATERIAL</code> rows) and carrier capacity (3 <code>CARRIER</code> rows) not in the source; limit rows are never overwritten, demo rows flagged <code>demo_seed</code>.</td></tr>
+      <tr><td><code>demandplan</code></td><td>table</td><td>nb 02</td><td class="num">429</td><td>Current forecast version: material × plant × channel × week (13 weeks), with the series' backtest accuracy (<code>BacktestWMAPE</code>, bias, MAE, PI coverage).</td></tr>
       <tr><td><code>demand_forecast_error_sets</code></td><td>table</td><td>nb 02</td><td class="num">23,166</td><td>Cumulative h-step forecast errors for conformal calibration.</td></tr>
       <tr><td><code>demand_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 04</td><td class="num">33 / 10,083</td><td>Firm + open demand, backlog, forecast state and quality per series.</td></tr>
       <tr><td><code>inventory_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 05</td><td class="num">22 / 44,924</td><td>On-hand, consumption, days of cover, stockout / overstock flags per item.</td></tr>
-      <tr><td><code>procurement_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 06</td><td class="num">35 / 5,571</td><td>Supplier × material reliability, lead time, open POs (open lines only), short-closed quantity, risk.</td></tr>
+      <tr><td><code>procurement_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 06</td><td class="num">35 / 5,571</td><td>Supplier × material reliability, lead time, open POs (open lines only), short-closed quantity, risk, plus the MRP inputs: planning lead time, P80, unit price and supplier limits (12 rows with limits).</td></tr>
       <tr><td><code>procurement_open_receipts</code></td><td>table</td><td>nb 06</td><td class="num">21</td><td>Open PO lines with due dates: MRP's dated scheduled receipts.</td></tr>
-      <tr><td><code>supplier_constraints</code></td><td>table</td><td>nb 06</td><td class="num">40</td><td>Supplier × material lead time (avg / P80), price, active flag, plus weekly capacity, MOQ and order multiple from <code>supplier_constraint_overrides</code>.</td></tr>
-      <tr><td><code>supplier_constraint_overrides</code></td><td>table</td><td>nb 03</td><td class="num">17</td><td>Supplier limits not in the source (per supplier × material, optional plant). Never overwritten; 17 demo-seed rows.</td></tr>
-      <tr><td><code>carrier_capacity_overrides</code></td><td>table</td><td>nb 03</td><td class="num">3</td><td>Weekly capacity in kg per carrier (not in the source). Never overwritten; 3 demo-seed rows.</td></tr>
       <tr><td><code>production_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 07</td><td class="num">21 / 6,069</td><td>Yield, scrap, adherence, routed work content, bottleneck per item.</td></tr>
       <tr><td><code>distribution_twin_current</code> / <code>_metrics_timeseries</code></td><td>table</td><td>nb 08</td><td class="num">4 / 1,156</td><td>Shipped-series fill rate, OTIF, transit, freight cost, transport risk.</td></tr>
       <tr><td><code>v_network_nodes</code> / <code>v_network_edges</code></td><td>view</td><td>nb 09</td><td class="num">102 / 199</td><td>Typed twin-network graph for the app.</td></tr>
       <tr><td><code>v_material_bom_edges</code></td><td>view</td><td>nb 09</td><td class="num">—</td><td>Planning-grade BOM read by MRP.</td></tr>
-      <tr><td><code>*_metrics</code> (5)</td><td>metric view</td><td>nb 10</td><td class="num">—</td><td>Governed KPI definitions per twin.</td></tr>
-      <tr><td><code>events</code></td><td>table</td><td>nb 11 (+12–17)</td><td class="num">37</td><td>Cross-twin abnormalities and planning exceptions with severity, owner and recommended action; each notebook replaces only its own event types.</td></tr>
-      <tr><td><code>inventory_policy</code></td><td>table</td><td>nb 12</td><td class="num">22</td><td>Safety stock, order-up-to level, suggested order qty per item.</td></tr>
-      <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 14 / 16</td><td class="num">858</td><td>Material × week scheduled receipts, projected on-hand, planned receipts and releases; <code>pass</code> = <code>unconstrained</code> (nb 14, 429 rows) or <code>feasible</code> (nb 16: production fixed to the finite schedule, purchases supplier-allocated, <code>shortage_qty</code>; 429 rows).</td></tr>
-      <tr><td><code>po_actions</code></td><td>table</td><td>nb 16 (capacity pass)</td><td class="num">68</td><td>PO messages: one row per open PO line or supplier-allocated planned purchase, with action, need / recommended week and reason.</td></tr>
-      <tr><td><code>production_schedule</code></td><td>table</td><td>nb 15</td><td class="num">411</td><td>One row per production order on ROASTER / PACKING: sequence, changeover, start / finish, lateness.</td></tr>
-      <tr><td><code>resource_load</code></td><td>table</td><td>nb 13 / 15</td><td class="num">65</td><td>Resource × week load vs capacity: 39 carrier rows (kg, nb 13) and 26 work-centre rows (minutes, changeovers, late orders; nb 15); each notebook replaces only its own <code>resource_type</code>.</td></tr>
-      <tr><td><code>distribution_plan</code></td><td>table</td><td>nb 13</td><td class="num">3,328</td><td>Material × site × ship week: preferred and booked carrier, quantity, kg, freight cost, status (<code>ON_PLAN</code> / <code>PULLED_EARLY</code> / <code>CARRIER_SWITCH</code> / <code>LATE</code> / <code>UNSHIPPED</code>); deploy mode (nb 17) fills <code>fill_rate</code> / <code>allocated_qty</code> / <code>shortfall_qty</code>.</td></tr>
-      <tr><td><code>plan_versions</code></td><td>table</td><td>nb 18</td><td class="num">18</td><td>Snapshot of the Lakebase plan versions with scenario, line count and last transition (SUPPLY: one <code>committed</code>, one <code>recommended</code>, six <code>superseded</code>, one <code>rejected</code>; PRODUCTION: one <code>committed</code>, one <code>recommended</code>, four <code>superseded</code>; DISTRIBUTION: one <code>recommended</code>, two <code>superseded</code>). The lines, audit log, lifecycle rules and event workflow stay in Lakebase.</td></tr>
-      <tr><td><code>plan_of_record</code></td><td>table</td><td>nb 18</td><td class="num">480</td><td>Snapshot of the committed lines per plan type with planner overrides applied.</td></tr>
+      <tr><td><code>events</code></td><td>table</td><td>nb 10 (+11–14)</td><td class="num">45</td><td>Cross-twin abnormalities and planning exceptions with severity, owner, recommended action and <code>attrs_json</code> details (PO line, weekly load); each notebook replaces only its own event types.</td></tr>
+      <tr><td><code>inventory_policy</code></td><td>table</td><td>nb 11</td><td class="num">22</td><td>Safety stock, order-up-to level, suggested order qty per item.</td></tr>
+      <tr><td><code>mrp_plan</code></td><td>table</td><td>nb 13 (×2)</td><td class="num">858</td><td>Material × week scheduled receipts, projected on-hand, planned receipts and releases; <code>pass</code> = <code>unconstrained</code> (nb 13, 429 rows) or <code>feasible</code> (nb 13: production fixed to the finite schedule, purchases supplier-allocated in <code>supplier_allocations</code>, <code>shortage_qty</code>; 429 rows).</td></tr>
+      <tr><td><code>production_schedule</code></td><td>table</td><td>nb 14</td><td class="num">411</td><td>One row per production order on ROASTER / PACKING: sequence, changeover, start / finish, lateness.</td></tr>
+      <tr><td><code>distribution_plan</code></td><td>table</td><td>nb 12</td><td class="num">3,328</td><td>Material × site × ship week: preferred and booked carrier, quantity, kg, freight cost, status (<code>ON_PLAN</code> / <code>PULLED_EARLY</code> / <code>CARRIER_SWITCH</code> / <code>LATE</code> / <code>UNSHIPPED</code>); deploy mode (second run) fills <code>fill_rate</code> / <code>allocated_qty</code> / <code>shortfall_qty</code>.</td></tr>
     </tbody>
   </table>
 
@@ -1041,8 +1026,8 @@
       <h4>Components to build <span class="tag tr">planned</span></h4>
       <ul>
         <li><b>Governed agent (next)</b> — UC-function tools (diagnose, simulate, draft actions), every call logged, human approval before commit.</li>
-        <li><b>Scenario re-run engine &amp; approval UI</b> — apply a scenario's assumptions, re-run nb 12 / 14 into a new plan version, compare versions, and approve / commit from the Twin Explorer.</li>
-        <li><b>Distribution upgrades</b> — the heuristic carrier fallback in nb 13 could become a cost-optimal lane / carrier assignment over the rated offers; outlet / DC network once it exists in the source; re-plan after an allocation shortfall.</li>
+        <li><b>Scenario re-run engine &amp; approval UI</b> — apply a scenario's assumptions, re-run nb 11 / 13 into a new plan version, compare versions, and approve / commit from the Twin Explorer.</li>
+        <li><b>Distribution upgrades</b> — the heuristic carrier fallback in nb 12 could become a cost-optimal lane / carrier assignment over the rated offers; outlet / DC network once it exists in the source; re-plan after an allocation shortfall.</li>
         <li><b>Scheduler upgrades</b> — OR-Tools CP-SAT optimiser, factory-calendar holidays, roast → pack precedence per order, and feeding late production back into MRP.</li>
         <li><b>SQL Alerts / anomaly jobs</b> — route events to owners; schedule the refresh as a recurring job.</li>
       </ul>

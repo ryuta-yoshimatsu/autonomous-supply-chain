@@ -76,27 +76,25 @@ asset/agentic-supply-chain/
   notebooks/
     00_setup_monitoring_schema.ipynb
     01_source_mapping_and_readiness_assessment.ipynb
-    02_generate_demand_forecast.ipynb
-    03_planning_config.ipynb           (monitoring.planning_config - single source of tunable params + supplier_constraint_overrides + carrier_capacity_overrides; run BEFORE the twins)
+    02_generate_demand_forecast.ipynb  (monitoring.demandplan with per-series backtest accuracy columns + demand_forecast_error_sets - conformal calibration for 11)
+    03_planning_config.ipynb           (monitoring.planning_config - tunable params + supplier / carrier limits not in the source; run BEFORE the twins)
     04_demand_twin.ipynb
     05_inventory_twin.ipynb
-    06_procurement_twin.ipynb          (also monitoring.supplier_constraints - lead time, price from history + capacity / MOQ / multiple from supplier_constraint_overrides)
+    06_procurement_twin.ipynb          (also procurement_open_receipts; the twin carries planning lead time, price and supplier limits for MRP)
     07_production_twin.ipynb
     08_distribution_twin.ipynb
     09_relationship_layer.ipynb        (v_network_nodes / v_network_edges graph views + v_material_bom_edges planning BOM)
-    10_kpi_metric_views.ipynb          (governed UC metric views per twin)
-    11_events.ipynb                    (monitoring.events - twin detections; every notebook replaces only its own event types in this one table)
-    12_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; STOCKOUT / LOW_COVER / OVERSTOCK events with the recommended action)
-    13_distribution_plan.ipynb         (mode=plan, before 14: shipments to sites within weekly carrier capacity -> distribution_plan + CARRIER rows of resource_load, CARRIER_OVERLOAD / LATE_DELIVERY events; mode=deploy is run by 17)
-    14_mrp.ipynb                       (monitoring.mrp_plan pass=unconstrained - time-phased weekly MRP: applies nb 12 order-up-to per week + multi-level BOM explosion -> planned orders; shipped finished goods planned for nb 13's ship weeks; capacity_pass=true is run by 16)
-    15_production_schedule.ipynb       (finite-capacity scheduler for ROASTER / PACKING: monitoring.production_schedule + WORK_CENTRE rows of resource_load, CAPACITY_OVERLOAD / LATE_PRODUCTION events)
-    16_mrp_capacity_pass.ipynb         (runs 14 with capacity_pass=true: production fixed to the schedule, supplier constraints -> mrp_plan pass=feasible + po_actions PO messages, PO_RESCHEDULE / MATERIAL_SHORTAGE events)
-    17_deployment.ipynb                (runs 13 with mode=deploy: fair-share fill rate / allocated / shortfall columns on distribution_plan from the feasible MRP, ALLOCATION_SHORTFALL events)
-    18_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION / DISTRIBUTION plans, human-gated lifecycle, audit log; Delta snapshots monitoring.plan_versions + plan_of_record)
-    19_control_tower_dashboard.ipynb   (one-time deploy: AI/BI Lakeview control-tower dashboard)
-    20_genie_space.ipynb               (one-time deploy: Genie Space over the twin tables)
+    10_events.ipynb                    (monitoring.events - twin detections; every notebook replaces only its own event types in this one table)
+    11_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; STOCKOUT / LOW_COVER / OVERSTOCK events with the recommended action)
+    12_distribution_plan.ipynb         (mode=plan, before 13: shipments to sites within weekly carrier capacity -> distribution_plan, CARRIER_OVERLOAD / LATE_DELIVERY events; mode=deploy, after the capacity pass: fair-share fill rate on the same rows, ALLOCATION_SHORTFALL events)
+    13_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: nb 11 order-up-to per week + multi-level BOM explosion -> planned orders, pass=unconstrained; capacity_pass=true after 14: production fixed to the schedule, purchases within supplier limits -> pass=feasible with supplier_allocations, PO_ACTION / MATERIAL_SHORTAGE events)
+    14_production_schedule.ipynb       (finite-capacity scheduler for ROASTER / PACKING: monitoring.production_schedule, CAPACITY_OVERLOAD / LATE_PRODUCTION events)
+    15_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION / DISTRIBUTION plans, human-gated lifecycle, audit log, event workflow)
+    16_control_tower_dashboard.ipynb   (one-time deploy: AI/BI Lakeview control-tower dashboard)
+    17_genie_space.ipynb               (one-time deploy: Genie Space over the twin tables)
     ... (per-stage notebooks added incrementally)
-    (02 also emits monitoring.demand_forecast_error_sets - conformal calibration for 12)
+    Run order: 00 → 17 in sequence, except that 13 runs twice (after 12 and again with capacity_pass=true after 14)
+    and 12 runs twice (plan mode before 13, deploy mode after the capacity pass).
   apps/
     twin_explorer/                     (Streamlit app: per-twin explorer + Network graph tab)
 ```
@@ -117,6 +115,8 @@ asset/agentic-supply-chain/
   forecast is written to `monitoring.demandplan` by default (override with the
   `forecast_output_table` widget in `02` and `forecast_table` in `04`).
 - Canonical twin tables: `*_twin_current` and `*_twin_metrics_timeseries`.
+- One table per grain: 19 tables and 3 views in `monitoring` (twins, forecast, config, events, and one table
+  per plan). Mutable plan state (versions, approvals, audit log, event workflow) lives only in Lakebase.
 - Shared IDs threaded across layers (`event_id`, `forecast_run_id`,
 `recommendation_id`, `plan_version_id`, `agent_trace_id`, …) so events stay traceable.
 

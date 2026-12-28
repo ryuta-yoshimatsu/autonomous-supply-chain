@@ -4,6 +4,7 @@ Visualizes all five digital twins (Demand, Inventory, Procurement, Production, D
 and lets users filter and drill down into any series' metric time-series.
 """
 
+import json
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -192,8 +193,8 @@ def render_twin(twin_key: str, user_id: str, token):
 def render_events(user_id: str, token):
     st.header("🚨 Events")
     st.caption(
-        "Cross-twin detected abnormalities from `monitoring.events`. "
-        "Recommended actions are filled by the planning engine (coming next)."
+        "Cross-twin abnormalities and planning exceptions from `monitoring.events`, "
+        "with the recommended action from the notebook that raised them."
     )
     try:
         ev = backend.load_events(user_id, token)
@@ -237,7 +238,11 @@ def render_events(user_id: str, token):
     if ra:
         st.success(f"Recommended action: {ra}")
     else:
-        st.info("No recommended action yet — the planning engine will populate this.")
+        st.info("No recommended action — a detection from the twins; review the affected entity below.")
+    attrs = row.get("attrs_json")
+    if isinstance(attrs, str) and attrs:
+        with st.expander("Details (structured)"):
+            st.json(json.loads(attrs))
 
     prefix = {"MATERIAL": "MATERIAL", "SUPPLIER": "SUPPLIER"}.get(row.get("entity_type"))
     if prefix and row.get("entity_id"):
