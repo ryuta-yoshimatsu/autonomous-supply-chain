@@ -1,0 +1,14 @@
+{
+  "name": "agentic supply chain - what-if",
+  "description": "Plan again with a change in a temporary schema and compare with the current plan (19). The current plan is not touched.",
+  "max_concurrent_runs": 3,
+  "parameters": [
+    {"name": "changes", "default": "[]"},
+    {"name": "question", "default": ""},
+    {"name": "requested_by", "default": ""}
+  ],
+  "tasks": [
+    {"task_key": "what_if", "max_retries": 0, "disable_auto_optimization": true,
+     "notebook_task": {"notebook_path": "<notebooks_dir>/19_what_if", "base_parameters": {"what_if_id": "{{job.run_id}}"}}}
+  ]
+}

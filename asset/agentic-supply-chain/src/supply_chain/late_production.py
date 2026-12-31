@@ -38,7 +38,8 @@ class LateProduction:
     """Finds the options for late orders. `rows` and `purchases` are the current feasible plan, `schedule` is the table
     `production_schedule`, and `fixed`, `suppliers`, `moq` and `multiple` are the inputs that plan was made with."""
 
-    def __init__(self, data, rows, purchases, schedule, fixed, suppliers, moq, multiple, days_per_week, source_table):
+    def __init__(self, data, rows, purchases, schedule, fixed, suppliers, moq, multiple, days_per_week, source_table, down=()):
+        self.down = set(down)                                        # (work centre, week) where nothing can run (what-if)
         self.data, self.rows, self.fixed, self.suppliers = data, rows, fixed, suppliers
         self.moq, self.multiple, self.days, self.source_table = moq, multiple, days_per_week, source_table
         self.short, self.bought = _shortages(rows), _purchase_totals(purchases)
@@ -59,7 +60,7 @@ class LateProduction:
         return s[(s["material"] == k[0]) & (s["plant"] == k[1]) & (s["scheduled_week_index"] == week)]
 
     def _free(self, wc, week):
-        return self.capacity[wc] - self.used.get((wc, week), 0.0)
+        return (0.0 if (wc, week) in self.down else self.capacity[wc]) - self.used.get((wc, week), 0.0)
 
     def _replan(self, moves):
         """Plan again with orders moved: (item, from week or None, to week, quantity)."""

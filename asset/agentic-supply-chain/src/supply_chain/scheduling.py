@@ -33,9 +33,11 @@ def build_orders(requirements, pull_forward):
 
 
 class Scheduler:
-    """Schedules orders on work centres. `weeks` maps the week number (from 1) to its start date."""
+    """Schedules orders on work centres. `weeks` maps the week number (from 1) to its start date. `down` holds (work centre, week)
+    pairs in which nothing can run (what-if)."""
 
-    def __init__(self, work_centres, setup_matrix, weeks, days_per_week, max_utilisation, pull_forward):
+    def __init__(self, work_centres, setup_matrix, weeks, days_per_week, max_utilisation, pull_forward, down=()):
+        self.down = set(down)
         self.work_centres = {w.wc: w for w in work_centres.itertuples()}
         self.setup = {(r.wc, r.f, r.t): r.m for r in setup_matrix.itertuples()}
         self.longest_setup = setup_matrix.groupby("wc")["m"].max().to_dict()
@@ -73,8 +75,15 @@ class Scheduler:
         sequence, setup = self._best_sequence(wc, [o["setup_group"] for o in orders], previous)
         return sum(o["run_minutes"] for o in orders) + setup, sequence, setup
 
+    def _available(self, wc, w):
+        """Minutes the work centre can run in week `w`."""
+        return 0.0 if (wc.wc, w) in self.down else wc.eff_daily_min * self.utilisation * self.days
+
     # --- choosing the week ---
-    def _choose(self, wc, waiting, w, capacity, previous):
+    def _choose(self, wc, waiting, w, previous):
+        capacity = self._available(wc, w)
+        if not capacity:
+            return []
         fits = lambda orders: self._load(wc, orders, previous)[0] <= capacity + 1e-9
         chosen = []
         for o in waiting:                                             # due now or overdue
@@ -82,7 +91,7 @@ class Scheduler:
                 chosen.append(o)
         for ahead in range(w + 1, min(w + self.pull, max(self.weeks)) + 1):
             due = [o for o in waiting if o["due_week_index"] == ahead]
-            excess = self._load(wc, due, None)[0] - capacity if due else 0.0
+            excess = self._load(wc, due, None)[0] - self._available(wc, ahead) if due else 0.0
             if excess <= 0:
                 continue
             running, pulled = {o["setup_group"] for o in chosen}, 0.0
@@ -114,8 +123,9 @@ class Scheduler:
                          key=lambda o: (o["due_week_index"], o["setup_group"], o["schedule_order_id"]))
         everything, previous, placed, load = list(waiting), None, [], []
         for w in sorted(self.weeks):
+            available = self._available(wc, w)
             if assigned is None:
-                chosen = self._choose(wc, waiting, w, capacity, previous)
+                chosen = self._choose(wc, waiting, w, previous)
             else:
                 chosen = [o for o in waiting if assigned.get(o["schedule_order_id"]) == w]
             _, sequence, _ = self._load(wc, chosen, previous)
@@ -146,13 +156,13 @@ class Scheduler:
 
             due_now = [o for o in everything if o["due_week_index"] == w]
             required, _, required_setup = self._load(wc, due_now, None)
-            percent = lambda minutes: round(100 * minutes / capacity, 1) if capacity else None
+            percent = lambda minutes: round(100 * minutes / available, 1) if available else None
             load.append(dict(
                 work_centre=code, work_centre_name=wc.wc_name, plant=wc.plant, week_index=w, week_start=self.weeks[w],
-                available_minutes=capacity, required_minutes=required, required_setup_minutes=required_setup,
+                available_minutes=available, required_minutes=required, required_setup_minutes=required_setup,
                 scheduled_minutes=run_minutes + setup_minutes, scheduled_setup_minutes=setup_minutes,
                 required_load_pct=percent(required), utilisation_pct=percent(run_minutes + setup_minutes),
-                overload_minutes=max(0.0, required - capacity), n_changeovers=int(changeovers),
+                overload_minutes=max(0.0, required - available), n_changeovers=int(changeovers),
                 n_orders_due=len(due_now), n_orders_scheduled=len(chosen), n_orders_late=int(late_orders)))
         placed += [dict(o, week_capacity_minutes=capacity, is_late=True, status="UNSCHEDULED", scheduled_week_index=None) for o in waiting]
         return placed, load
@@ -256,19 +266,20 @@ def overload_issues(orders, load, max_utilisation, source_table, as_of):
         over = g[g["overload_minutes"] > 0]
         if over.empty:
             continue
-        peak = over.loc[over["required_load_pct"].idxmax()]
-        ratio = peak["required_load_pct"] / 100
+        peak = over.loc[over["overload_minutes"].idxmax()]
+        ratio = peak["required_minutes"] / peak["available_minutes"] if peak["available_minutes"] else float("inf")
         late = sum(o["is_late"] for o in orders if o["work_centre"] == code)
-        weeks = ", ".join(f"W{int(r.week_index)} {r.required_load_pct:.0f}%" for r in over.itertuples())
+        share = f"{ratio:.0%}" if peak["available_minutes"] else "without capacity"
+        weeks = ", ".join(f"W{int(r.week_index)} " + (f"{r.required_load_pct:.0f}%" if r.available_minutes else "no capacity") for r in over.itertuples())
         keep = ("week_index", "week_start", "available_minutes", "required_minutes", "scheduled_minutes",
                 "required_load_pct", "utilisation_pct", "overload_minutes", "n_changeovers", "n_orders_late")
         issues.append(dict(
             issue_type="CAPACITY_OVERLOAD", function="PRODUCTION", severity="HIGH" if ratio >= 1.25 else "MEDIUM",
             entity_type="WORK_CENTRE", entity_id=code, entity_label=peak["work_centre_name"], plant=peak["plant"],
             title=f"{code}: MRP load exceeds capacity in {len(over)} week(s)",
-            detail=f"Required load vs capacity: {weeks}. Peak {ratio:.0%} in week {int(peak['week_index'])} "
+            detail=f"Required load vs capacity: {weeks}. Peak {share} in week {int(peak['week_index'])} "
                    f"({peak['required_minutes']:.0f} of {peak['available_minutes']:.0f} min).",
-            metric_value=float(ratio), threshold_value=max_utilisation, owner="Production Planner",
+            metric_value=float(ratio) if peak["available_minutes"] else None, threshold_value=max_utilisation, owner="Production Planner",
             recommended_action=(f"The finite schedule pulls work forward where release dates allow; "
                                 f"{late} order(s) still finish late or don't fit. Add a shift or overtime in the "
                                 f"overloaded week(s), or move the late orders and re-run MRP for their components."),

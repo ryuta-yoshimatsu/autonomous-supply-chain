@@ -188,3 +188,9 @@ def test_the_latest_decision_counts_and_can_be_undone(store):
     decide("B", "RESET", "2026-01-12")
     decide("C", "DELAY", "2025-12-29")                  # its week is over
     assert [(d["option"], d["due_week_start"]) for d in store.planner_decisions("2026-01-05")] == [("DELAY", "2026-01-12")]
+
+
+def test_only_a_missing_project_means_no_decisions_yet(database):
+    assert PlanStore(Widgets(lakebase_project=f"none-{uuid.uuid4().hex[:8]}")).planner_decisions("2026-01-05") == []
+    with pytest.raises(NotFound):                                     # a wrong branch must not drop decisions silently
+        PlanStore(Widgets(lakebase_branch="does-not-exist")).planner_decisions("2026-01-05")

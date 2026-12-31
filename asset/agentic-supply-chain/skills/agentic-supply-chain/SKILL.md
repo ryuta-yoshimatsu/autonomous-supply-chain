@@ -42,16 +42,17 @@ planning engines, agent) reads from the twins, not from raw source tables.
 - **Notebooks show the steps, `src/supply_chain/` holds the shared logic.** SQL on your source tables, configuration and result
   checks stay in the notebooks. Planning logic, and everything used by more than one notebook, belongs in a module:
   `settings.py` (catalogs, schemas, plan store), `run.py` (`Run`: names, widgets, `param()`, `save()`, column descriptions), `issues.py`,
-  `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`.
+  `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`, `what_if.py`.
 - Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
   in the workspace. There is nothing to build or install.
-- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup.
+- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup,
+  `19` runs when someone asks a what-if question.
 - After changing a module, run `tests/run_tests`: small examples with known answers, no source tables needed. The plan store tests
   use the Lakebase project, in a schema of their own that is dropped at the end.
 
 ## Build order
 
-Copy this checklist and track your own progress. Steps 1–8 have notebooks; Step 9 is guidance only:
+Copy this checklist and track your own progress. Steps 1–8 have notebooks. Of Step 9 only the what-if tool exists; the agent is guidance:
 
 ```
 - [ ] Step 1: Foundation — monitoring schema
@@ -377,10 +378,17 @@ version), plan-vs-actual monitor (`committed → monitored`), approval UI in the
 
 ### Step 9 — Agentic orchestration
 Deploy a Model Serving agent with **narrow governed tools** (read state, run a what-if, draft action, request approval).
-**What-if tool:** change one or two inputs (an event such as a supplier shutdown, or a higher service level), re-run `11` to
-`14` in a separate schema (`11` with its own `calibration_prefix`), and compare shortages, late orders and purchases with the
-current plan. Trace with MLflow. Enforce the
-guardrails below.
+Trace with MLflow. Enforce the guardrails below.
+
+**What-if tool.** `notebooks/19_what_if.ipynb` (job `jobs/what_if.json`) takes up to three changes as JSON: `supplier_shutdown`,
+`machine_down` (both with weeks) and `service_level`. It runs the planning notebooks themselves in a temporary schema, compares
+shortages, late orders, purchases and safety stock with the current plan, drops the schema, and keeps the answer in
+`monitoring.what_if_result`. The current plan is never written. `13` and `14` take the changes through the widget `changes`, which is
+empty in normal runs; a service level also needs `11` and `12`.
+- To add a kind of change: its fields in `what_if.FIELDS`, its text in `describe()`, and its effect in the module that plans with it.
+- Say what the answer does not cover. "No difference" can mean that the supplier has no deliveries in those weeks, or that its items
+  are not in the material plan. The notebook adds these notes; the agent must pass them on.
+- A result belongs to the plan it was compared with (`base_plan_id`). After a new plan, run it again.
 
 ## Key decisions (recommended defaults)
 

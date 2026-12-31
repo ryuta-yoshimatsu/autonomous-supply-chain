@@ -55,6 +55,25 @@ After each refresh, a role with new high-severity issues gets one email that lis
 resolved and came back. If an alert step itself fails, that role gets an error email; use **Repair run** on the job to send the list.
 Run `18` again after changing an address or recreating the job.
 
+## Ask what would happen
+
+`19` plans again with a change and compares the result with the current plan, which stays as it is. It knows three changes: a supplier
+that delivers nothing for some weeks, a machine that is down for some weeks, and another service level. Create its job once:
+
+```bash
+sed -e "s#<notebooks_dir>#/Workspace/Users/<you>/<path>/notebooks#" jobs/what_if.json > /tmp/what_if.json
+databricks jobs create --json @/tmp/what_if.json
+```
+
+Then start it with **Run now with different parameters**, for example with this in `changes`:
+
+```json
+[{"type": "supplier_shutdown", "supplier": "V011", "from_week": 3, "to_week": 4}]
+```
+
+The result is printed in the notebook and kept in `what_if_result`. A run takes about 2 minutes, with a new service level about 6.
+The notebook lists all changes and their limits.
+
 ## Folder layout
 
 ```text
@@ -82,6 +101,7 @@ asset/agentic-supply-chain/
     16_control_tower_dashboard         creates the dashboard
     17_genie_space                     creates the Genie space
     18_email_alerts                    emails new issues to their owners after each nightly run
+    19_what_if                         plans again with a change and compares, run when needed
   src/supply_chain/                    code shared by the notebooks
     settings.py                        your catalogs and schemas: change these first
     run.py, issues.py                  parameters, saving tables, saving issues
@@ -90,11 +110,13 @@ asset/agentic-supply-chain/
     scheduling.py                      used by 13
     purchasing.py, late_production.py  used by 14
     plan_store.py, plan_store.sql      used by 13 and 15
+    what_if.py                         used by 13, 14 and 19
   tests/
     run_tests                          small examples for the planning code and the plan store; run it after a change
   jobs/
     refresh.json                       nightly run of 02 to 15, forecast on Mondays
     replan.json                        job behind the app's "Replan now" button
+    what_if.json                       job for 19
   apps/
     twin_explorer/                     Streamlit app, with its own README
 ```

@@ -53,6 +53,7 @@ class PlanningData:
     receipts: dict = field(default_factory=dict)       # item -> open purchase orders due per week
     receipt_uom: dict = field(default_factory=dict)
     po_lines: dict = field(default_factory=dict)       # item -> open purchase order lines
+    closed: dict = field(default_factory=dict)         # supplier -> weeks without deliveries (what-if)
 
     def __post_init__(self):
         for k, n in self.nodes.items():
@@ -132,6 +133,26 @@ def load(run, horizon):
         receipts=receipts, receipt_uom=receipt_uom, po_lines=po_lines)
 
 
+def close_suppliers(data, closed):
+    """What-if: suppliers that deliver nothing in some weeks (`closed`: supplier -> weeks from 1). Their open orders arrive in the
+    first week after that. Returns what was moved, as (item, supplier, old week, new week or None if after the horizon, quantity, unit)."""
+    data.closed, moved = {s: {w - 1 for w in weeks} for s, weeks in closed.items()}, []
+    for k, lines in data.po_lines.items():
+        for ln in list(lines):
+            weeks, old = data.closed.get(ln["supplier"], ()), ln["due_idx"]
+            if old not in weeks:
+                continue
+            new = next((t for t in range(old, data.horizon) if t not in weeks), None)
+            data.receipts[k][old] -= ln["qty"]
+            if new is None:
+                lines.remove(ln)
+            else:
+                data.receipts[k][new] += ln["qty"]
+                ln["due_idx"] = new
+            moved.append((k, ln["supplier"], old + 1, None if new is None else new + 1, ln["qty"], ln["uom"]))
+    return moved
+
+
 def suppliers_from(purchasing):
     """item -> suppliers with lead time, price and limits (`procurement_twin_current`). No limit value = no limit."""
     suppliers = {}
@@ -171,6 +192,8 @@ class SupplierBooking:
         self.used[key] = self.used.get(key, 0.0) + qty
 
     def _free(self, s, k, week, uom):
+        if week in self.data.closed.get(s["supplier"], ()):
+            return 0.0
         if s["capacity"] is None:
             return float("inf")
         return convert(s["capacity"], s["uom"], uom)[0] - convert(self.used.get((s["supplier"], *k, week), 0.0), s["uom"], uom)[0]

@@ -1,4 +1,5 @@
 import hashlib
+import json
 import sys
 import types
 
@@ -6,7 +7,7 @@ import pandas as pd
 import pytest
 from example import BAG, BEANS, WEEKS, order, planning_data, setup_matrix, supplier, work_centre
 
-from supply_chain import inventory_policy, issues, mrp, purchasing
+from supply_chain import inventory_policy, issues, mrp, purchasing, scheduling, what_if
 from supply_chain.late_production import LateProduction
 from supply_chain.run import num, schema_of, to_rows
 from supply_chain.scheduling import Scheduler
@@ -178,3 +179,112 @@ def test_options_for_a_late_order(needed_in_week, delay):
     (issue,), accepted = late.issues()
     assert issue["title"] == "Decision needed: 1 of 6 Bag order(s) late on PACK" and not accepted
     assert f"1) Make them in week 1 (2026-01-05) (possible). 2) Accept week 3 (2026-01-19) ({delay})." in issue["recommended_action"]
+
+
+# --- what-if ---
+SHUTDOWN = '[{"type": "supplier_shutdown", "supplier": "FARM", "from_week": 2, "to_week": 3}]'
+MACHINE = '[{"type": "machine_down", "work_centre": "PACK", "from_week": 2, "to_week": 2}]'
+
+
+def test_a_closed_supplier_delivers_nothing_in_those_weeks():
+    data = planning_data(demand={BAG: [0.0] * 6}, on_hand={}, receipts={BEANS: [0.0, 40.0, 0.0, 0.0, 0.0, 0.0]},
+                         po_lines={BEANS: [dict(po_number="1", po_item="1", supplier="FARM", due_idx=1, qty=40.0, uom="KG")]})
+    moved = mrp.close_suppliers(data, what_if.closed_suppliers(what_if.parse(SHUTDOWN, 6)))
+    assert moved == [(BEANS, "FARM", 2, 4, 40.0, "KG")]                                        # the open order comes after the shutdown
+    assert data.receipts[BEANS] == [0.0, 0.0, 0.0, 40.0, 0.0, 0.0]
+    fixed = {BAG: {"start": [0.0, 0.0, 200.0, 0.0, 0.0, 0.0], "receipt": [0.0] * 6}}           # needs 100 kg in week 3
+    _, purchases = mrp.plan(data, 0, 1, fixed, {BEANS: [supplier("FARM", 0)]})
+    assert [(p["arrival"] + 1, p["qty"]) for p in purchases] == [(1, 100.0)]                   # bought before it closes
+    _, purchases = mrp.plan(data, 0, 1, fixed, {BEANS: [supplier("FARM", 0, price=1.0), supplier("OTHER", 2, price=9.0)]})
+    assert [(p["s"]["supplier"], p["arrival"] + 1) for p in purchases] == [("OTHER", 3)]       # or from someone else, in time
+
+
+def test_an_open_order_can_fall_out_of_the_plan():
+    data = planning_data(receipts={BEANS: [0.0] * 5 + [40.0]},
+                         po_lines={BEANS: [dict(po_number="1", po_item="1", supplier="FARM", due_idx=5, qty=40.0, uom="KG")]})
+    assert mrp.close_suppliers(data, {"FARM": {6}}) == [(BEANS, "FARM", 6, None, 40.0, "KG")]
+    assert data.receipts[BEANS] == [0.0] * 6 and data.po_lines[BEANS] == []
+
+
+def test_nothing_runs_while_a_machine_is_down():
+    orders = [order(f"O{i}", due=2) for i in range(6)]
+    down = what_if.machines_down(what_if.parse(MACHINE, 6))
+    s = Scheduler(work_centre(), setup_matrix(), {i + 1: w.date() for i, w in enumerate(WEEKS)}, 5, 1.0, 1, down)
+    placed, load = s.run(orders)
+    assert sorted(week_of(placed).values()) == [(1, "EARLY")] * 5 + [(3, "LATE")]               # week 1 takes 5 orders, week 2 none
+    assert load[1]["available_minutes"] == 0 and load[1]["scheduled_minutes"] == 0
+    (issue,) = scheduling.overload_issues(placed, load, 1.0, "t", None)
+    assert issue["severity"] == "HIGH" and "W2 no capacity" in issue["detail"] and issue["metric_value"] is None
+
+
+def test_late_orders_are_not_offered_a_week_when_the_machine_is_down():
+    placed, _ = scheduler(0).run(LATE)
+    schedule = pd.DataFrame(placed)
+    data = planning_data(demand={BAG: [0.0] * 5 + [600.0]}, on_hand={BEANS: 1000.0})
+    fixed = mrp.fixed_from(schedule, 6)
+    rows, purchases = mrp.plan(data, 0, 1, fixed, {})
+    options = lambda down: json.loads(LateProduction(data, rows, purchases, schedule, fixed, {}, 0, 1, 5, "t", down).issues()[0][0]["attrs_json"])["options"]
+    assert options(())[0]["possible"] and not options({("PACK", 1)})[0]["possible"]
+
+
+@pytest.mark.parametrize("text, message", [
+    ('[{"type": "earthquake"}]', "unknown change"),
+    ('{"type": "service_level", "value": 0.9}', "must be a list"),
+    ('[{"type": "service_level", "value": 98}]', "between 0.5 and 1"),
+    ('[{"type": "service_level", "value": 0.9}, {"type": "service_level", "value": 0.8}]', "only one"),
+    ('[{"type": "machine_down", "work_centre": "PACK", "from_week": 3, "to_week": 2}]', "weeks must be"),
+    ('[{"type": "machine_down", "work_centre": "PACK", "from_week": 1, "to_week": 7}]', "from 1 to 6"),
+    ('[{"type": "machine_down", "work_centre": "OVEN", "from_week": 1, "to_week": 1}]', "Known: PACK"),
+    ('[{"type": "supplier_shutdown", "supplier": "FARM", "from_week": 1}]', "exactly these fields")])
+def test_wrong_changes_are_refused(text, message):
+    with pytest.raises(ValueError, match=message):
+        what_if.parse(text, 6, {"FARM"}, {"PACK"})
+
+
+def test_a_supplier_without_deliveries_is_reported():
+    plan = pd.DataFrame([dict(week_index=2, supplier_allocations=[dict(supplier="FARM")]), dict(week_index=3, supplier_allocations=None)])
+    orders = pd.DataFrame([dict(supplier="MILL", due_date="2026-01-20"), dict(supplier="OLD", due_date="2025-12-01")])
+    close = lambda s, week: [dict(type="supplier_shutdown", supplier=s, from_week=week, to_week=week)]
+    weeks = [str(w.date()) for w in WEEKS]
+    found = {(s, w) for s in ("FARM", "MILL", "OLD") for w in range(1, 5) if not what_if.without_deliveries(close(s, w), plan, orders, weeks)}
+    assert found == {("FARM", 2), ("MILL", 3), ("OLD", 1)}
+
+
+def test_new_and_solved_shortages_are_told_apart():
+    before, after = dict(snapshot(), short={("Beans", "G"): {1: 50.0, 2: 80.0}}), dict(snapshot(), short={("Beans", "G"): {1: 50.0, 4: 20.0}})
+    assert what_if.report(before, after, what_if.compare(before, after))[1:] == [
+        "Beans: short in week 4, up to 20 G (current plan: short in weeks 1, 2)", "Beans: less or no longer short in week 2"]
+
+
+def test_a_purchase_that_only_moves_is_a_difference():
+    bought = lambda weeks: {("Lids", "Farm", "EA"): {"qty": 30.0, "value": 3.0, "late": 0.0, "weeks": weeks}}
+    before, after = dict(snapshot(), bought=bought({3: 10.0, 4: 20.0})), dict(snapshot(), bought=bought({2: 20.0, 3: 10.0}))
+    assert what_if.report(before, after, what_if.compare(before, after))[1:] == [
+        "Lids from Farm: 30 EA in total (+0); more arrives in week 2, less arrives in week 4"]
+
+
+def test_late_purchases_are_only_mentioned_when_that_changed():
+    bought = lambda qty, late: dict(snapshot(), bought={("Milk", "Farm", "ML"): {"qty": qty, "value": 3.0, "late": late, "weeks": {2: qty}}})
+    lines = lambda before, after: what_if.report(before, after, what_if.compare(before, after))[1]
+    assert "too late" not in lines(bought(50.0, 40.0), bought(90.0, 40.0))
+    assert lines(bought(50.0, 0.0), bought(90.0, 40.0)).endswith("; 40 arrives too late (current plan 0)")
+
+
+def snapshot(shortage=0.0, qty=10.0, safety=5.0, late=False):
+    plan = pd.DataFrame([dict(material="B", plant="1000", material_text="Beans", planning_uom="G", week_index=2, shortage_qty=shortage,
+                              supplier_allocations=[dict(supplier="S", supplier_name="Farm", qty=qty * 1000, uom="G", is_late=False)])])
+    schedule = pd.DataFrame([dict(material_text="Bag", work_centre="PACK", is_late=late, status="LATE", days_late=2.0)])
+    policy = pd.DataFrame([dict(material_text="Bag", in_scope=True, safety_stock=safety)])
+    return what_if.snapshot(plan, schedule, policy, {("S", "B", "1000"): (3.0, "KG")})
+
+
+def test_comparison_shows_what_changed_and_only_that():
+    same = what_if.compare(snapshot(), snapshot())
+    assert not any(same.values()) and what_if.report(snapshot(), snapshot(), same) == ["No difference to the current plan."]
+    before, after = snapshot(), snapshot(shortage=700.0, qty=20.0, safety=8.0, late=True)
+    assert what_if.report(before, after, what_if.compare(before, after), "GBP") == [
+        "Items short: 1 (current plan 0). Late orders: 1 (current plan 0). Planned purchases: 60 GBP (+30).",   # 20 kg at 3 per kg
+        "Beans: short in week 2, up to 700 G (not short in the current plan)",
+        "Bag on PACK: 1 late order(s), 0 in the current plan, up to 2.0 days",
+        "Beans from Farm: 20,000 G in total (+10,000); more arrives in week 2",
+        "Safety stock Bag: 8 (+3)"]

@@ -121,12 +121,16 @@ class PlanStore:
     # --- planner decisions ---
     def planner_decisions(self, first_week_start):
         """The latest decision per late item and due week, without undone ones and those due before `first_week_start`.
-        Empty if there is no plan store yet; any other problem raises, so a decision is never ignored silently."""
+        Empty if the Lakebase project does not exist yet; any other problem raises, so a decision is never ignored silently."""
         try:
             conn = self.connect(read_only=True)
         except NotFound:
-            print("no plan store yet: no planner decisions")
-            return []
+            try:
+                self._api("GET", f"projects/{self.project}")
+            except NotFound:
+                print(f"no Lakebase project {self.project} yet: no planner decisions")
+                return []
+            raise                                                     # the project is there, but not this branch
         with conn:
             if conn.execute("SELECT to_regclass(%s)", (f"{self.schema}.planner_decision",)).fetchone()[0] is None:
                 print("plan store has no decisions yet")
