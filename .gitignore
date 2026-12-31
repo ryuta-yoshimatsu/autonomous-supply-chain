@@ -33,6 +33,7 @@ build/
 .mcp.json
 
 # Internal working notes / workspace-specific resource IDs (not published)
+internal/
 PROJECT_BRIEF.md
 THREAD_DISCUSSION_RECAP.md
 .databricks-resources.json

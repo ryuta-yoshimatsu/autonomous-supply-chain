@@ -1,68 +1,29 @@
-# Agentic Supply Chain on Databricks — Build Asset
+# Agentic supply chain: setup
 
-## What is an agentic supply chain?
+What it does and what is in scope: [`docs/index.html`](../../docs/index.html).
+How to build and adapt each step: [`SKILL.md`](skills/agentic-supply-chain/SKILL.md).
 
-An agentic supply chain runs a continuous **sense → reason → recommend → act (with approval)** loop, where AI agents work directly on your own governed data to detect risks, diagnose root causes, simulate options, and drive decisions across demand, procurement, inventory, production, and distribution. Instead of static reports that tell you *what* happened, it tells you *what is about to go wrong, why, and what to do about it* — and then helps you act.
+## What you need
 
-This is fundamentally different from a conventional supply-chain SaaS suite, which is a closed, generic, black-box engine your data must be copied into, configured around a vendor's fixed model, and consumed through per-seat licensing. Here, everything is built **on your lakehouse**: your data never leaves your governance perimeter, the planning logic is **tailored to your business** rather than forced into someone else's template, and analytics, planning, and action are **unified in one platform** with AI-native reasoning.
+- A Databricks workspace with Unity Catalog, serverless compute, a SQL warehouse and Lakebase
+- Tables for sales orders, stock, purchase orders, production and deliveries
+- Permission to create two schemas (default names `monitoring` and `forecasting`)
+- Internet access from serverless compute: `02` and `11` install [Many Model Forecasting](https://github.com/databricks-industry-solutions/many-model-forecasting) from GitHub
 
-**Control and transparency are the core of the design.** Every signal, recommendation, and action is traceable end-to-end — the agent cites the data it used, the root cause it inferred, the scenarios it compared, and the expected impact, all recorded as durable, queryable records. Consequential moves never happen silently: they pass through a human approval gate, and if data is stale or incomplete the agent stops and escalates rather than guessing. You keep full ownership of the data, the models, and the decision rules, and you can inspect or override any step.
+## Set it up
 
-For enterprises, this means owning your data and your decisions, adapting at the speed of your business instead of a vendor's release cycle, avoiding lock-in, and turning planning from a periodic batch exercise into a living, explainable, always-on capability that the whole organization can trust.
+1. Import the notebooks into your workspace.
+2. In each notebook, set the catalog, schema and source columns in the **Config** cell at the top.
+3. Run `00` and `01`. The report from `01` shows which of your tables are ready and what is missing.
+4. If you already have a demand forecast, you can skip `02` and point `04` at it with the `forecast_table` widget. The
+   safety stock in `11` also needs that forecast's backtest, in the table format that `02` writes.
+5. Run the rest in the order below. Where your business works differently, change the code at the
+   `# TODO — EXTEND for your business` markers.
 
----
+The notebooks are filled in for CoffCoff, a coffee roastery with SAP-style tables. Use them as a worked example.
 
-This is a distributable **build kit** that guides a data team to create their own agentic supply chain on Databricks for their specific business. It combines **guidance, runnable scaffolding, and a worked reference example**.
-
-## What this asset is
-
-
-| Part                         | What it gives you                                                                              | Where                     |
-| ---------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------- |
-| **Skills**                   | The expertise: decisions, sequencing, conventions, pitfalls. Followed by you or your AI agent. | `skills/`                 |
-| **Template notebooks**       | Runnable Databricks notebooks with sensible defaults + clearly marked extension points.        | `notebooks/`              |
-| **Reference implementation** | The same notebooks filled in for the "CoffCoff" coffee roastery (SAP S/4HANA gold layer).      | this repo / `gold` schema |
-
-
-## The architecture you will build
-
-A closed loop: `PLAN → EXECUTE/SOURCE → MONITOR → RESPOND → ↻ re-plan`, built on five
-business **digital twins**:
-
-1. Demand / Customer
-2. Procurement
-3. Inventory / Material Flow
-4. Production
-5. Distribution / Fulfillment
-
-On top of the twins: a control-tower layer (dashboards, twin views, Genie), a shared events layer, planning engines, a plan-of-record store, and a governed agent.
-
-## Why this architecture
-
-- **Digital twins as a shared state layer.** Every business question — "are we about to stock out?", "is this supplier slipping?", "is this work centre overloaded?" — needs the same trustworthy view of current state. Building five twins once, then having dashboards, alerts, planning, and the agent all read from them, avoids duplicated, inconsistent logic and gives you one version of the truth.
-- **A closed loop, not a one-way pipeline.** Plans drift the moment reality changes. Feeding deviations from `MONITOR` back into `PLAN` is what turns this from static reporting into a system that continuously re-plans and responds.
-- **Separation of source, state, and decisions.** Source/gold stays read-only; derived state, plans, and agent actions live in their own layers. This keeps your system of record clean and auditable, and lets you rebuild or change the derived layers without risk to source data.
-- **Layered so value comes early.** Each step is useful on its own: twins + control tower already deliver monitoring and root-cause analysis before any optimization or agent exists. You are never forced into a big-bang rollout.
-- **Built for governance and trust.** Routing every recommendation and action through the events layer, the plan-of-record store, and a human approval gate makes the whole loop transparent, controllable, and safe to put in front of operators.
-- **Right tool for each job.** Analytical state lives in the lakehouse (scale, history, governance); mutable operational state — plans, approvals, agent workflow — lives in an OLTP store, so each layer performs and scales as intended.
-
-## Build order
-
-```text
-1. Foundation: monitoring schema
-2. Data profiling & gap analysis: map sources, profile data, assess readiness, find gaps
-3. Generate the demand forecast (optional — only if a demand forecast is missing)
-4. Digital twin state layer (demand, inventory, procurement, production, distribution)
-5. KPI / control tower / twin views
-6. Events + alerts
-7. Planning engines
-8. Plan-of-record + scenario store (Lakebase)
-9. Agentic orchestration
-```
-
-Step 2 is essential: before forecasting or building twins, profile every source table
-(existence, row counts, date span, empties, freshness) and map it to the canonical model, so
-you know exactly what is ready, what is missing, and what must be synthesized.
+**Run order:** `00`, `01`, `03`, `02`, `04`–`13`, `12` again with `capacity_pass=true`, `14`. Run `15` and `16` once to
+create the dashboard and Genie space.
 
 ## Folder layout
 
@@ -70,59 +31,32 @@ you know exactly what is ready, what is missing, and what must be synthesized.
 asset/agentic-supply-chain/
   README.md
   skills/
-    agentic-supply-chain/        # orchestrator skill (start here)
-      SKILL.md
-    ... (per-stage skills added incrementally)
+    agentic-supply-chain/SKILL.md      build guide: order, decisions, conventions, pitfalls
   notebooks/
-    00_setup_monitoring_schema.ipynb
-    01_source_mapping_and_readiness_assessment.ipynb
-    02_generate_demand_forecast.ipynb  (monitoring.demandplan with per-series backtest accuracy columns + demand_forecast_error_sets - conformal calibration for 11)
-    03_planning_config.ipynb           (monitoring.planning_config - tunable params + supplier / carrier limits not in the source; run BEFORE the twins)
-    04_demand_twin.ipynb
-    05_inventory_twin.ipynb
-    06_procurement_twin.ipynb          (also procurement_open_receipts; the twin carries planning lead time, price and supplier limits for MRP)
-    07_production_twin.ipynb
-    08_distribution_twin.ipynb
-    09_relationship_layer.ipynb        (v_network_nodes / v_network_edges graph views + v_material_bom_edges planning BOM)
-    10_events.ipynb                    (monitoring.events - twin detections; every notebook replaces only its own event types in this one table)
-    11_inventory_policy.ipynb          (monitoring.inventory_policy - conformal reorder point; STOCKOUT / LOW_COVER / OVERSTOCK events with the recommended action)
-    12_distribution_plan.ipynb         (mode=plan, before 13: shipments to sites within weekly carrier capacity -> distribution_plan, CARRIER_OVERLOAD / LATE_DELIVERY events; mode=deploy, after the capacity pass: fair-share fill rate on the same rows, ALLOCATION_SHORTFALL events)
-    13_mrp.ipynb                       (monitoring.mrp_plan - time-phased weekly MRP: nb 11 order-up-to per week + multi-level BOM explosion -> planned orders, pass=unconstrained; capacity_pass=true after 14: production fixed to the schedule, purchases within supplier limits -> pass=feasible with supplier_allocations, PO_ACTION / MATERIAL_SHORTAGE events)
-    14_production_schedule.ipynb       (finite-capacity scheduler for ROASTER / PACKING: monitoring.production_schedule, CAPACITY_OVERLOAD / LATE_PRODUCTION events)
-    15_plan_store.ipynb                (Lakebase plan-of-record + scenario store: versioned SUPPLY / PRODUCTION / DISTRIBUTION plans, human-gated lifecycle, audit log, event workflow)
-    16_control_tower_dashboard.ipynb   (one-time deploy: AI/BI Lakeview control-tower dashboard)
-    17_genie_space.ipynb               (one-time deploy: Genie Space over the twin tables)
-    ... (per-stage notebooks added incrementally)
-    Run order: 00 → 17 in sequence, except that 13 runs twice (after 12 and again with capacity_pass=true after 14)
-    and 12 runs twice (plan mode before 13, deploy mode after the capacity pass).
+    00_setup_monitoring_schema         creates the schema for all results
+    01_source_mapping_and_readiness_assessment   checks your source tables
+    02_generate_demand_forecast        weekly forecast: several models, best one per series (MMF)
+    03_planning_config                 thresholds, planning settings, supplier limits
+    04_demand_twin
+    05_inventory_twin
+    06_procurement_twin
+    07_production_twin
+    08_distribution_twin
+    09_relationship_layer              network of the twins, bill of materials
+    10_issues                          problems found in the twins
+    11_inventory_policy                safety stock and order-up-to levels
+    12_mrp                             what to make and buy, and when (runs twice)
+    13_production_schedule             orders fitted to machine capacity
+    14_plan_store                      plan versions, approvals and audit log in Lakebase
+    15_control_tower_dashboard         creates the dashboard
+    16_genie_space                     creates the Genie space
   apps/
-    twin_explorer/                     (Streamlit app: per-twin explorer + Network graph tab)
+    twin_explorer/                     Streamlit app, with its own README
 ```
 
-## How to use it
+## Rules the notebooks follow
 
-1. Read `skills/agentic-supply-chain/SKILL.md` (the orchestrator). It tells you the order,
-  the decisions, and which skill/notebook to use at each step.
-2. Open the notebooks in order, starting with `00_...`. Each notebook has a **Config** cell
-  at the top — set your catalog/schema/source mapping there.
-3. Run against your own source tables. Where business logic differs, follow the
-  `# TODO — EXTEND for your business` markers.
-4. Use the CoffCoff fill-ins as a worked example.
-
-## Conventions (every build produces)
-
-- A derived schema (default name `monitoring`) — source/gold stays **read-only**. The demand
-  forecast is written to `monitoring.demandplan` by default (override with the
-  `forecast_output_table` widget in `02` and `forecast_table` in `04`).
-- Canonical twin tables: `*_twin_current` and `*_twin_metrics_timeseries`.
-- One table per grain: 19 tables and 3 views in `monitoring` (twins, forecast, config, events, and one table
-  per plan). Mutable plan state (versions, approvals, audit log, event workflow) lives only in Lakebase.
-- Shared IDs threaded across layers (`event_id`, `forecast_run_id`,
-`recommendation_id`, `plan_version_id`, `agent_trace_id`, …) so events stay traceable.
-
-## Reference implementation (CoffCoff)
-
-- Source: `mickmickstableawscoff_catalog.gold_opus5` (SAP S/4HANA-style gold layer).
-- Note: the source `demandplan` table is **empty** — which is exactly why step 3 generates the
-forecast first (into `monitoring.demandplan`). This is the typical real-world starting condition.
-
+- Source tables are only read. Results go to `monitoring`, the forecast models' own tables to
+  `forecasting`, and plan approvals to Lakebase.
+- Running a notebook again gives the same result.
+- Supplier limits start as demo values. Replace them in `planning_config` before using a plan.

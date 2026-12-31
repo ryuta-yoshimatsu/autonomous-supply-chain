@@ -100,10 +100,10 @@ def load_timeseries(table: str, where: str, user_id: str, token: str | None) -> 
 
 # ---- Relationship layer (twin network graph) ------------------------------------------------
 
-def load_events(user_id: str, token: str | None) -> pd.DataFrame:
+def load_issues(user_id: str, token: str | None) -> pd.DataFrame:
     return run_query(
-        f"SELECT * FROM {fq('events')} "
-        "ORDER BY CASE severity WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, function, event_type",
+        f"SELECT * FROM {fq('issues')} "
+        "ORDER BY CASE severity WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 ELSE 2 END, function, issue_type",
         user_id, token)
 
 

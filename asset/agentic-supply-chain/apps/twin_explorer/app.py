@@ -190,48 +190,48 @@ def render_twin(twin_key: str, user_id: str, token):
     render_drilldown(twin_key, cfg, filtered, user_id, token)
 
 
-def render_events(user_id: str, token):
-    st.header("🚨 Events")
+def render_issues(user_id: str, token):
+    st.header("🚨 Issues")
     st.caption(
-        "Cross-twin abnormalities and planning exceptions from `monitoring.events`, "
+        "Cross-twin abnormalities and planning exceptions from `monitoring.issues`, "
         "with the recommended action from the notebook that raised them."
     )
     try:
-        ev = backend.load_events(user_id, token)
+        ev = backend.load_issues(user_id, token)
     except Exception as e:
-        st.error(f"Could not load events: {type(e).__name__}: {e}")
+        st.error(f"Could not load issues: {type(e).__name__}: {e}")
         st.json(backend.diagnostics(token))
         return
     if ev.empty:
-        st.success("No events detected.")
+        st.success("No issues detected.")
         return
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Events", f"{len(ev):,}")
+    c1.metric("Issues", f"{len(ev):,}")
     c2.metric("High", int((ev["severity"] == "HIGH").sum()))
     c3.metric("Medium", int((ev["severity"] == "MEDIUM").sum()))
     c4.metric("Open", int((ev["status"] == "open").sum()))
 
-    filtered = render_filters(ev, ["function", "severity", "status", "event_type"])
+    filtered = render_filters(ev, ["function", "severity", "status", "issue_type"])
 
-    cols = [c for c in ["severity", "function", "event_type", "entity_label", "plant", "channel",
+    cols = [c for c in ["severity", "function", "issue_type", "entity_label", "plant", "channel",
                         "title", "detail", "owner", "status", "recommended_action"]
             if c in filtered.columns]
     st.dataframe(filtered[cols], use_container_width=True, hide_index=True)
-    st.caption(f"{len(filtered):,} of {len(ev):,} events")
+    st.caption(f"{len(filtered):,} of {len(ev):,} issues")
 
     st.divider()
-    st.subheader("Event drilldown")
+    st.subheader("Issue drilldown")
     if filtered.empty:
-        st.info("No events match the current filters.")
+        st.info("No issues match the current filters.")
         return
 
-    labels = {r["event_id"]: f"[{r['severity']}] {r['title']}" for _, r in filtered.iterrows()}
-    eid = st.selectbox("Event", list(labels.keys()), format_func=lambda x: labels[x])
-    row = filtered[filtered["event_id"] == eid].iloc[0]
+    labels = {r["issue_id"]: f"[{r['severity']}] {r['title']}" for _, r in filtered.iterrows()}
+    eid = st.selectbox("Issue", list(labels.keys()), format_func=lambda x: labels[x])
+    row = filtered[filtered["issue_id"] == eid].iloc[0]
 
     st.markdown(f"**{row['title']}**")
-    st.caption(f"{row['function']} · {row['event_type']} · severity {row['severity']} · "
+    st.caption(f"{row['function']} · {row['issue_type']} · severity {row['severity']} · "
                f"owner {row['owner']} · status {row['status']}")
     st.write(f"Detail: {row['detail']}")
     ra = row.get("recommended_action")
@@ -265,11 +265,11 @@ def main():
         "Explore the twin network or drill into any single twin."
     )
     st.sidebar.caption(f"Signed in as: {user_id}")
-    view = st.sidebar.radio("View", ["🕸️ Network", "🔭 Twins", "🚨 Events"])
+    view = st.sidebar.radio("View", ["🕸️ Network", "🔭 Twins", "🚨 Issues"])
     if view == "🕸️ Network":
         network.render_network(user_id, token)
-    elif view == "🚨 Events":
-        render_events(user_id, token)
+    elif view == "🚨 Issues":
+        render_issues(user_id, token)
     else:
         twin_key = st.sidebar.radio("Digital twin", list(TWINS.keys()),
                                     format_func=lambda k: f"{TWINS[k].get('icon','')} {k}")
