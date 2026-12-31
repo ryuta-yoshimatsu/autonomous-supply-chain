@@ -45,7 +45,7 @@ planning engines, agent) reads from the twins, not from raw source tables.
   `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`.
 - Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
   in the workspace. There is nothing to build or install.
-- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01`, `16` and `17` are for the setup.
+- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup.
 - After changing a module, run `tests/run_tests`: small examples with known answers, no tables needed.
 
 ## Build order
@@ -209,6 +209,14 @@ be re-run alone without losing or duplicating anyone else's issues.
 Status, owner and notes are kept in Lakebase (Step 8); an issue that a run no longer finds is resolved there. Surfaced as an
 **Issues view** in the Twin Explorer app (`apps/twin_explorer` — filter by function/severity/status; drill to the affected
 entity's twin rows via `backend.node_drilldown`).
+
+**Email alerts.** After each nightly refresh, every role with new `HIGH` issues gets one email. `15` (job parameter `report_issues` = true)
+writes the issues not reported yet to `monitoring.issue_report` and sets `reported_at` in the plan store's `issue_workflow`, so each
+issue is sent once; reopening an issue clears it. `notebooks/18_email_alerts.ipynb` creates one SQL alert per role in `issues.OWNERS` and adds
+them as last steps of the refresh job. A replan does not report; its new issues go out with the next refresh.
+- The alert query must return the rows, not a count: the email shows the query result. It fires on the row number being above 0.
+- Set `empty_result_state` to `OK`, or an empty list is treated as an error. Set `retrigger_seconds`, or a second night with issues sends nothing.
+- The alerts list API does not return the folder. Find existing alerts through the workspace folder.
 
 > **One table for thresholds.** All tunable parameters (detection thresholds +
 > inventory-policy defaults) live in one governed table, **`monitoring.planning_config`**, built by

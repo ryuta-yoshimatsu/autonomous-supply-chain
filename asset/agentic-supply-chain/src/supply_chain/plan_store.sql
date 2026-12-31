@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS {schema}.issue_workflow (
   updated_by       text NOT NULL,
   updated_at       timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE {schema}.issue_workflow ADD COLUMN IF NOT EXISTS reported_at timestamptz;   -- when the owner was told about it
 
 CREATE TABLE IF NOT EXISTS {schema}.planner_decision (
   decision_id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

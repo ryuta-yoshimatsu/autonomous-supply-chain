@@ -4,7 +4,7 @@
   "max_concurrent_runs": 1,
   "schedule": {"quartz_cron_expression": "0 0 5 * * ?", "timezone_id": "Europe/Zurich", "pause_status": "UNPAUSED"},
   "email_notifications": {"on_failure": ["<your_email>"]},
-  "parameters": [{"name": "forecast_weekday", "default": "1"}],
+  "parameters": [{"name": "forecast_weekday", "default": "1"}, {"name": "report_issues", "default": "false"}],
   "tasks": [
     {"task_key": "planning_config", "max_retries": 1, "min_retry_interval_millis": 60000,
      "disable_auto_optimization": true, "notebook_task": {"notebook_path": "<notebooks_dir>/02_planning_config"}},

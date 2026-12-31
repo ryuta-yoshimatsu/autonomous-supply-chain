@@ -42,6 +42,19 @@ databricks jobs create --json @/tmp/refresh.json
 - Planner decisions made during the day are used. New plans are recommendations; an approved plan is not changed.
 - The weekday is read in UTC, so keep the start time later than your offset from UTC.
 
+### Email new issues to their owners
+
+Every issue belongs to a role: Demand Planner, Inventory Planner, Procurement Manager, Buyer, Production Planner or Logistics Manager.
+Run `18` once after creating the job, with these parameters:
+
+- `refresh_job_id`: the id that `databricks jobs create` returned
+- `owner_emails`: who has which role, for example `{"Buyer": "a@company.com"}`. Addresses must be users of the workspace. Roles without
+  an address go to the person who runs `18`.
+
+After each refresh, a role with new high-severity issues gets one email that lists them. Each issue is sent once, and again only if it was
+resolved and came back. If an alert step itself fails, that role gets an error email; use **Repair run** on the job to send the list.
+Run `18` again after changing an address or recreating the job.
+
 ## Folder layout
 
 ```text
@@ -68,6 +81,7 @@ asset/agentic-supply-chain/
     15_plan_store                      plan versions, approvals and audit log in Lakebase
     16_control_tower_dashboard         creates the dashboard
     17_genie_space                     creates the Genie space
+    18_email_alerts                    emails new issues to their owners after each nightly run
   src/supply_chain/                    code shared by the notebooks
     settings.py                        your catalogs and schemas: change these first
     run.py, issues.py                  parameters, saving tables, saving issues

@@ -9,6 +9,9 @@ from datetime import datetime, timezone
 
 from .run import quoted, schema_of, to_rows
 
+# The roles an issue can belong to. Each has its own email alert (notebook 18).
+OWNERS = ("Demand Planner", "Inventory Planner", "Procurement Manager", "Buyer", "Production Planner", "Logistics Manager")
+
 SCHEMA = schema_of(
     issue_id="string", issue_type="string", function="string", severity="string", entity_type="string", entity_id="string",
     entity_label="string", plant="string", channel="string", title="string", detail="string", metric_value="double",

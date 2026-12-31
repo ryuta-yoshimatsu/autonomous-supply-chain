@@ -205,8 +205,18 @@ class PlanStore:
                 gone = conn.execute(f"""UPDATE {S}.issue_workflow SET status = 'resolved', updated_by = 'plan_store', updated_at = now()
                                         WHERE status IN ('open', 'acknowledged', 'in_progress') AND NOT issue_id = ANY(%s)""",
                                     (ids,)).rowcount
-                back = conn.execute(f"""UPDATE {S}.issue_workflow SET status = 'open', updated_at = now()
+                back = conn.execute(f"""UPDATE {S}.issue_workflow SET status = 'open', updated_at = now(), reported_at = NULL
                                         WHERE status = 'resolved' AND updated_by = 'plan_store' AND issue_id = ANY(%s)""",
                                     (ids,)).rowcount
                 print(f"resolved (no longer found): {gone}, reopened (found again): {back}")
             print("issue_workflow:", conn.execute(f"SELECT status, count(*) FROM {S}.issue_workflow GROUP BY 1 ORDER BY 1").fetchall())
+
+    def unreported(self, issue_ids):
+        """Issue id -> owner of those issues that are still `open` and that nobody was told about yet."""
+        with self.connect(read_only=True) as conn:
+            return dict(conn.execute(f"""SELECT issue_id, owner FROM {self.schema}.issue_workflow
+                                         WHERE status = 'open' AND reported_at IS NULL AND issue_id = ANY(%s)""", (list(issue_ids),)).fetchall())
+
+    def mark_reported(self, issue_ids):
+        with self.connect() as conn:
+            conn.execute(f"UPDATE {self.schema}.issue_workflow SET reported_at = now() WHERE issue_id = ANY(%s)", (list(issue_ids),))
