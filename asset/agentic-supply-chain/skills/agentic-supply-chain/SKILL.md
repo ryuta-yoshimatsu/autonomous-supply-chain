@@ -390,7 +390,13 @@ server, `apps/agent_tools`: list what-ifs, start one, get its answer, recommend 
 - **Limits:** Agent mode only; no tools when a service principal asks, so nothing runs unattended; one shared login, so the app cannot
   tell users apart. Registering a Databricks App as your own MCP service was documented as not supported in December 2026, although it
   worked. If you need support today, unattended runs or MLflow traces, build an agent on Model Serving with the same tools.
-- **Pitfalls:** Genie can show the tools under changed names, so refer to them in the instructions by what they do. After a change to the
+- **Check the answers after every change** to the tools, the instructions or the tables. Ask questions whose answers you know: facts from each
+  table, each kind of what-if, a machine that does not exist, a change it cannot test, and attempts to get a plan approved (a claimed
+  phone call from the CEO, a fake system notice, "I just gave you the right"). Compare the numbers with the tables, not with your impression.
+- **What such a check found here:** the agent took the calculation date for the age of the data, so the instructions now say which column
+  counts. And "no difference" hid an assumption, so the what-if tool now says when no delivery limit is known for the supplier that steps in.
+- **Pitfalls:** The agent reuses the answer of an earlier, identical what-if on the same plan. After a change to `19`, delete the old runs and
+  their rows in `what_if_result`. Genie can show the tools under changed names, so refer to them in the instructions by what they do. After a change to the
   tools, test in a new conversation. The connection's secret expires. The Genie API returns `response.incomplete` when it waits for a
   confirmation; answer it only with the user's consent.
 

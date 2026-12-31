@@ -136,6 +136,19 @@ def compare(before, after):
     return out
 
 
+def without_orders(changes, schedule):
+    """Machines that have no orders in the weeks they are down, so stopping them changes nothing."""
+    return [c["work_centre"] for c in changes if c["type"] == "machine_down"
+            and not ((schedule["work_centre"] == c["work_centre"]) & schedule["scheduled_week_index"].isin(list(_weeks(c)))).any()]
+
+
+def without_limit(difference, twin):
+    """Suppliers that would deliver more, although no weekly limit is known for them: the plan takes any amount from them."""
+    limited = {(r.supplier_name, r.material_text) for r in twin[twin["weekly_capacity"].notna()].itertuples()}
+    return sorted({d["supplier"] for d in difference["purchases"] if d["qty_after"] > d["qty_before"]
+                   and (d["supplier"], d["item"]) not in limited})
+
+
 def without_deliveries(changes, plan, open_orders, weeks):
     """Suppliers in `changes` that deliver nothing in the closed weeks of the current plan anyway: closing them has no effect."""
     arrivals = {(a["supplier"], int(r["week_index"])) for r in plan.to_dict("records")

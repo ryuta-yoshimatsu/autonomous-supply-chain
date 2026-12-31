@@ -250,6 +250,22 @@ def test_a_supplier_without_deliveries_is_reported():
     assert found == {("FARM", 2), ("MILL", 3), ("OLD", 1)}
 
 
+def test_a_machine_without_orders_is_reported():
+    schedule = pd.DataFrame([dict(work_centre="PACK", scheduled_week_index=2), dict(work_centre="ROASTER", scheduled_week_index=3)])
+    down = lambda machine, first, last: [dict(type="machine_down", work_centre=machine, from_week=first, to_week=last)]
+    assert what_if.without_orders(down("PACK", 3, 4), schedule) == ["PACK"]
+    assert what_if.without_orders(down("PACK", 1, 2) + [dict(type="service_level", value=0.9)], schedule) == []
+
+
+def test_a_supplier_that_steps_in_without_a_known_limit_is_reported():
+    twin = pd.DataFrame([dict(supplier_name="Farm", material_text="Milk", weekly_capacity=None),
+                         dict(supplier_name="Mill", material_text="Milk", weekly_capacity=50.0)])
+    bought = lambda supplier, before, after: dict(supplier=supplier, item="Milk", qty_before=before, qty_after=after)
+    found = lambda *purchases: what_if.without_limit(dict(purchases=list(purchases)), twin)
+    assert found(bought("Farm", 0.0, 10.0), bought("Mill", 0.0, 10.0)) == ["Farm"]
+    assert found(bought("Farm", 10.0, 0.0)) == []                      # it delivers less, so its limit does not matter
+
+
 def test_new_and_solved_shortages_are_told_apart():
     before, after = dict(snapshot(), short={("Beans", "G"): {1: 50.0, 2: 80.0}}), dict(snapshot(), short={("Beans", "G"): {1: 50.0, 4: 20.0}})
     assert what_if.report(before, after, what_if.compare(before, after))[1:] == [
