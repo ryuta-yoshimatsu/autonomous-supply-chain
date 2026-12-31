@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from example import BAG, BEANS, WEEKS, order, planning_data, setup_matrix, supplier, work_centre
 
-from supply_chain import inventory_policy, issues, mrp, purchasing, scheduling, what_if
+from supply_chain import inventory_policy, issues, mrp, plan_versions, purchasing, scheduling, what_if
 from supply_chain.late_production import LateProduction
 from supply_chain.run import num, schema_of, to_rows
 from supply_chain.scheduling import Scheduler
@@ -288,3 +288,38 @@ def test_comparison_shows_what_changed_and_only_that():
         "Bag on PACK: 1 late order(s), 0 in the current plan, up to 2.0 days",
         "Beans from Farm: 20,000 G in total (+10,000); more arrives in week 2",
         "Safety stock Bag: 8 (+3)"]
+
+
+# --- plan versions ---
+def plan_tables(base="u1"):
+    row = lambda kind, run_id, week, **more: {**dict.fromkeys(["base_mrp_refresh_id", "schedule_refresh_id", "supplier_allocations"]),
+        "pass": kind, "refresh_id": run_id, "material": "B", "plant": "1000", "material_text": "Beans", "material_type": "ROH",
+        "order_type": "PURCHASE", "week_index": week, "week_start": WEEKS[week - 1].date(), "gross_requirement": 5.0, "projected_on_hand": None,
+        "planned_order_receipt": 5.0, "planned_order_release": 5.0, "planning_uom": "KG", "primary_supplier": "S", "past_due": False,
+        "uom_mismatch": False, "shortage_qty": 0.0, "generated_at": WEEKS[0], **more}
+    plans = pd.DataFrame([row("unconstrained", "u1", 1), row("unconstrained", "u1", 2),
+                          row("feasible", "f1", 1, base_mrp_refresh_id=base, schedule_refresh_id="s1", shortage_qty=2.0,
+                              supplier_allocations=[{"action": "NEW_PO"}])])
+    order = lambda due, placed, late: dict(material="BAG", plant="1000", material_text="Bag", material_type="FERT", uom="EA", work_centre="PACK",
+                                          order_qty=100.0, due_week_index=due, scheduled_week_index=placed, is_late=late, setup_minutes_before=0.0,
+                                          planner_decision_id=None, mrp_refresh_id="u1", refresh_id="s1", generated_at=WEEKS[0])
+    schedule = pd.DataFrame([order(1, 1.0, False), order(1, 2.0, True), order(2, None, True)])
+    problems = pd.DataFrame([dict(issue_type="CAPACITY_OVERLOAD", entity_id="PACK", attrs_json=json.dumps(
+        {"weeks": [dict(required_load_pct=120.0, overload_minutes=20.0), dict(required_load_pct=None, overload_minutes=5.0)]}))])
+    return plans, schedule, problems
+
+
+def test_a_run_becomes_a_supply_and_a_production_version():
+    versions = plan_versions.versions(*plan_tables())
+    supply, production = versions["SUPPLY"], versions["PRODUCTION"]
+    assert (supply["engine"], supply["run_id"], len(supply["lines"])) == ("mrp_capacity_pass", "f1", 1)
+    assert supply["summary"]["shortage_items"] == 1 and supply["summary"]["planned_purchases_by_action"] == {"NEW_PO": 1}
+    assert [(x["week_index"], x["gross_requirement"], x["planned_receipt"], x["past_due"]) for x in production["lines"]] == [
+        (1, 200.0, 100.0, False), (2, 100.0, 100.0, True)]
+    assert production["summary"]["unscheduled_orders"] == 1
+    assert production["summary"]["by_work_centre"]["PACK"]["peak_required_load_pct"] == 120.0
+
+
+def test_an_outdated_feasible_plan_is_not_used():
+    supply = plan_versions.versions(*plan_tables(base="older"))["SUPPLY"]
+    assert (supply["engine"], supply["run_id"], len(supply["lines"])) == ("mrp", "u1", 2)

@@ -21,7 +21,7 @@ How to build and adapt each step: [`SKILL.md`](skills/agentic-supply-chain/SKILL
    safety stock in `11` also needs that forecast's backtest, in the table format that `03` writes.
 6. Run `02` to `15` in order. Where your business works differently, change the code at the
    `# TODO — EXTEND for your business` markers.
-7. Run `16` and `17` once to create the dashboard and the Genie space.
+7. Run `16` and `17` once to create the dashboard and the Genie agent. To let it run what-ifs, see [Set up the agent](#set-up-the-agent).
 
 The notebooks are filled in for CoffCoff, a coffee roastery with SAP-style tables. Use them as a worked example.
 
@@ -71,8 +71,21 @@ Then start it with **Run now with different parameters**, for example with this 
 [{"type": "supplier_shutdown", "supplier": "V011", "from_week": 3, "to_week": 4}]
 ```
 
-The result is printed in the notebook and kept in `what_if_result`. A run takes about 2 minutes, with a new service level about 6.
-The notebook lists all changes and their limits.
+The result is printed in the notebook and kept in `what_if_result`. The plan behind it is saved in the plan store as `simulated`.
+A run takes about 3 minutes, with a new service level about 6. The notebook lists all changes and their limits.
+
+## Set up the agent
+
+The agent is the Genie agent from `17`, plus a small app with four tools. You ask in plain language, and it looks up the numbers, starts
+a what-if after you confirm it, explains the result, and recommends the plan to the planners if you ask for that. It cannot approve a plan.
+
+Without the app, the Genie agent only answers questions about the current state. To add the tools, follow
+[`apps/agent_tools/README.md`](apps/agent_tools/README.md).
+
+- The tools work in Genie's **Agent mode** only.
+- A recommended what-if stands next to the plan of the last nightly run until a planner decides. The next new plan replaces it if nobody
+  approved it.
+- The nightly run does not know about a what-if. If a shutdown is real, also change the data or settings that the planning reads.
 
 ## Folder layout
 
@@ -99,7 +112,7 @@ asset/agentic-supply-chain/
     14_purchase_plan                   purchases within supplier limits, options for late orders
     15_plan_store                      plan versions, approvals and audit log in Lakebase
     16_control_tower_dashboard         creates the dashboard
-    17_genie_space                     creates the Genie space
+    17_genie_space                     creates or updates the Genie agent
     18_email_alerts                    emails new issues to their owners after each nightly run
     19_what_if                         plans again with a change and compares, run when needed
   src/supply_chain/                    code shared by the notebooks
@@ -109,7 +122,8 @@ asset/agentic-supply-chain/
     mrp.py                             material planning, used by 12 and 14
     scheduling.py                      used by 13
     purchasing.py, late_production.py  used by 14
-    plan_store.py, plan_store.sql      used by 13 and 15
+    plan_store.py, plan_store.sql      used by 13, 15 and 19
+    plan_versions.py                   turns a plan into versions for the plan store, used by 15 and 19
     what_if.py                         used by 13, 14 and 19
   tests/
     run_tests                          small examples for the planning code and the plan store; run it after a change
@@ -119,6 +133,7 @@ asset/agentic-supply-chain/
     what_if.json                       job for 19
   apps/
     twin_explorer/                     Streamlit app, with its own README
+    agent_tools/                       tools for the Genie agent (MCP server), with its own README
 ```
 
 ## Rules the notebooks follow

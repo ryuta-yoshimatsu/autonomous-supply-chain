@@ -96,9 +96,10 @@ class PlanStore:
                     raise
                 time.sleep(3 * (attempt + 1))
 
-    def migrate(self, app_service_principal=""):
+    def migrate(self, app_service_principal="", agent_service_principal=""):
         """Create or update tables, lifecycle and approval function. The person who creates them is the first approver. The app may
-        only read and add planner decisions; its Lakebase resource has to exist first (it creates the role)."""
+        only read and add planner decisions. The agent's tools app may read plan versions, ask for a status change and log its calls. The
+        Lakebase resource of an app has to exist first (it creates the role)."""
         S = self.schema
         with self.connect() as conn:
             first = conn.execute("SELECT to_regclass(%s) IS NULL", (f"{S}.approver",)).fetchone()[0]
@@ -117,6 +118,14 @@ class PlanStore:
                 for q in ("GRANT USAGE ON SCHEMA {s} TO {r}", "GRANT SELECT, INSERT ON {s}.planner_decision TO {r}"):
                     conn.execute(sql.SQL(q).format(s=sql.Identifier(S), r=sql.Identifier(app_service_principal)))
                 print("planner_decision: app access granted")
+            if agent_service_principal:
+                if conn.execute(f"SELECT 1 FROM {S}.approver WHERE db_user = %s", (agent_service_principal,)).fetchone():
+                    raise ValueError("the agent's login is on the approver list: remove it first")
+                for q in ("GRANT USAGE ON SCHEMA {s} TO {r}", "GRANT SELECT ON {s}.plan_version, {s}.scenario TO {r}",
+                          "GRANT INSERT ON {s}.agent_tool_call TO {r}",
+                          "GRANT EXECUTE ON FUNCTION {s}.transition_plan(uuid, text, text, text, text, text) TO {r}"):
+                    conn.execute(sql.SQL(q).format(s=sql.Identifier(S), r=sql.Identifier(agent_service_principal)))
+                print("agent: may read plan versions, recommend a plan and log its calls")
 
     # --- planner decisions ---
     def planner_decisions(self, first_week_start):
@@ -151,14 +160,23 @@ class PlanStore:
             VALUES ('Baseline', 'Plans exactly as produced by the planning engines (no what-if changes).', true, %s)
             ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING scenario_id""", (self.user,)).fetchone()[0]
 
+    def what_if(self, conn, what_if_id, description, assumptions):
+        """Id of the scenario of one what-if. `assumptions` holds the changes and `base_plan_id`, the plan it was compared with."""
+        return conn.execute(f"""
+            INSERT INTO {self.schema}.scenario (name, description, assumptions, created_by) VALUES (%s, %s, %s::jsonb, %s)
+            ON CONFLICT (name) DO UPDATE SET description = EXCLUDED.description, assumptions = EXCLUDED.assumptions
+            RETURNING scenario_id""", (f"What-if {what_if_id}", description, json.dumps(assumptions), self.user)).fetchone()[0]
+
     def _move(self, conn, version, status, comment):
         """Status change by the pipeline itself, which may not approve anything."""
         answer = conn.execute(f"SELECT {self.schema}.transition_plan(%s, %s, 'plan_store', 'system', %s)", (version, status, comment)).fetchone()[0]
         assert answer == status, answer
 
-    def load_version(self, conn, scenario_id, plan_type, engine, run_id, label, horizon_start, horizon_weeks, summary, lines, source):
-        """Add one engine run as a recommended plan version. The same run is never added twice, and older recommendations that
-        nobody approved become `superseded`. Approved and committed plans are not touched."""
+    def load_version(self, conn, scenario_id, plan_type, engine, run_id, label, horizon_start, horizon_weeks, summary, lines, source,
+                     status="recommended"):
+        """Add one engine run as a plan version. The same run is never added twice. A new recommended plan replaces all older
+        recommendations that nobody approved, also those from what-ifs: they were compared with a plan that is now outdated. A what-if
+        is loaded as `simulated` and replaces nothing. Approved and committed plans are not touched."""
         S = self.schema
         existing = conn.execute(f"""SELECT plan_version_id, status FROM {S}.plan_version
                                     WHERE plan_type = %s AND scenario_id = %s AND source_refresh_id = %s""",
@@ -177,10 +195,13 @@ class PlanStore:
             with conn.cursor() as cur:
                 cur.executemany(f"INSERT INTO {S}.plan_line (plan_version_id, {', '.join(LINE_COLUMNS)}) "
                                 f"VALUES (%s{', %s' * len(LINE_COLUMNS)})", [(version, *(ln[c] for c in LINE_COLUMNS)) for ln in lines])
-            self._move(conn, version, "recommended", f"Loaded from {source} run {run_id}")
-            print(f"{plan_type}: loaded run {run_id} as plan_version {version} with {len(lines)} lines -> recommended")
-        older = conn.execute(f"""SELECT plan_version_id FROM {S}.plan_version WHERE plan_type = %s AND scenario_id = %s
-                                 AND status = 'recommended' AND plan_version_id <> %s""", (plan_type, scenario_id, version)).fetchall()
+            self._move(conn, version, status, f"Loaded from {source} run {run_id}")
+            print(f"{plan_type}: loaded run {run_id} as plan_version {version} with {len(lines)} lines -> {status}")
+        if status != "recommended":
+            return version
+        older = conn.execute(f"""SELECT plan_version_id FROM {S}.plan_version WHERE plan_type = %s AND status = 'recommended'
+                                 AND plan_version_id <> %s AND created_at <= (SELECT created_at FROM {S}.plan_version WHERE plan_version_id = %s)
+                                 """, (plan_type, version, version)).fetchall()
         for (old,) in older:
             self._move(conn, old, "superseded", f"superseded by newer engine recommendation {version}")
         if older:

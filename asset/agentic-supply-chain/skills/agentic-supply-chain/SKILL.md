@@ -42,7 +42,8 @@ planning engines, agent) reads from the twins, not from raw source tables.
 - **Notebooks show the steps, `src/supply_chain/` holds the shared logic.** SQL on your source tables, configuration and result
   checks stay in the notebooks. Planning logic, and everything used by more than one notebook, belongs in a module:
   `settings.py` (catalogs, schemas, plan store), `run.py` (`Run`: names, widgets, `param()`, `save()`, column descriptions), `issues.py`,
-  `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`, `what_if.py`.
+  `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`,
+  `plan_versions.py`, `what_if.py`.
 - Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
   in the workspace. There is nothing to build or install.
 - **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup,
@@ -52,7 +53,7 @@ planning engines, agent) reads from the twins, not from raw source tables.
 
 ## Build order
 
-Copy this checklist and track your own progress. Steps 1–8 have notebooks. Of Step 9 only the what-if tool exists; the agent is guidance:
+Copy this checklist and track your own progress. Every step has notebooks; Step 9 also needs the app `apps/agent_tools`:
 
 ```
 - [ ] Step 1: Foundation — monitoring schema
@@ -148,11 +149,11 @@ share the same KPI definitions.)
    (deploys via SDK `POST /api/2.0/lakeview/dashboards` then `/published`). 7 datasets (tested first),
    cross-twin KPI counters + per-domain bar charts + detail tables. Rules: **test every dataset SQL
    before deploying**; widget `fields[].name` must equal `encodings.fieldName`.
-2. **Genie Space** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
+2. **Genie agent** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
    `serialized_space`: `version: 2`, `data_sources.tables` [**sorted by identifier**],
-   `instructions.text_instructions`; creates via `POST /api/2.0/genie/spaces`). Points at the 10 twin
-   tables (`*_twin_current` + `*_twin_metrics_timeseries`) with tailored guidance (grain per twin,
-   rate 0-1 vs pct 0-100, risk flags, data caveats).
+   `instructions.text_instructions`; creates via `POST /api/2.0/genie/spaces`, or updates the
+   one in `space_id`). Points at the 10 twin tables, `issues` and the plan tables, with tailored guidance (grain per twin,
+   rate 0-1 vs pct 0-100, risk flags, data caveats). The widget `mcp_service` attaches the tools of Step 9.
 
 **Twin network views (interactive graph + node drilldown).** The twins are
 exposed as one typed graph and the app lets users drill into any node's operational data.
@@ -356,8 +357,8 @@ JSON `summary`), `plan_line` (material × plant × week from the engine + planne
 `plan_status` / `allowed_transition` (the lifecycle as data, incl. `rejected` and `ROLLBACK`), append-only
 `planner_decision` (see late production in Step 7; the app's service principal gets `SELECT` and `INSERT` on this table only, through
 the widget `app_service_principal`), append-only `plan_transition_log` (actor, `actor_type` human/agent/system, `agent_trace_id`), `issue_workflow` (mutable
-status/owner/note per `issue_id`; new issues are added, issues no longer found are resolved, planner edits on current issues stay). The agent's tool-call log is
-added in Step 9 (not pre-created). Older never-approved `recommended` versions are moved to `superseded` by `system`
+status/owner/note per `issue_id`; new issues are added, issues no longer found are resolved, planner edits on current issues stay). The agent's calls
+are kept in the append-only `agent_tool_call`. Older never-approved `recommended` versions are moved to `superseded` by `system`
 when a new run lands.
 **All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
 validates the move, supersedes the previous plan-of-record atomically, and logs the change with the database login; a partial unique
@@ -365,7 +366,8 @@ index allows **one committed plan per `plan_type`**.
 **Who may approve is decided by the database login, not by the caller.** APPROVE / COMMIT / REJECT / ROLLBACK, and retiring a committed plan,
 need a login in `plan_store.approver`. `actor_type` can only lower the caller's rights (a job run by an approver passes `system`).
 Refused attempts return `refused: ...` and are kept in `refused_transition`; the caller must commit, or the entry is lost.
-- Give the agent **its own service principal** with `SELECT` on the tables and `EXECUTE` on the function only. It must never use a person's
+- The agent has **its own service principal** (widget `agent_service_principal` in `15`): `SELECT` on `plan_version` and `scenario`, `INSERT` on
+  `agent_tool_call`, `EXECUTE` on the function, nothing else. `15` stops if that login is an approver. It must never use a person's
   login, be the owner of the tables or be in `databricks_superuser`: those can write to the tables without the function.
 - An app that approves for its signed-in users calls the function with its own login, so it needs its own rule before it can approve.
 Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from `14`
@@ -373,17 +375,29 @@ when it is built on the current unconstrained run, else the unconstrained plan) 
 `monitoring.production_schedule` (nb 13) as a `PRODUCTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (approval without an approver must fail). Lakebase is the only copy of plan versions and lines: the
 database is not registered in Unity Catalog (that needs `CREATE CATALOG` on the metastore), so the app and the agent
-read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 11–14 into a new
-version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, register Lakebase in Unity Catalog.
+read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, register Lakebase in Unity Catalog.
 
 ### Step 9 — Agentic orchestration
-Deploy a Model Serving agent with **narrow governed tools** (read state, run a what-if, draft action, request approval).
-Trace with MLflow. Enforce the guardrails below.
+The agent is the **Genie agent** from `17`. It reads the tables as the signed-in user and gets four narrow tools from a small MCP
+server, `apps/agent_tools`: list what-ifs, start one, get its answer, recommend one. Setup: the app's `README.md`.
+
+- **Path of a call:** Genie → MCP service in Unity Gateway → Unity Catalog HTTP connection (OAuth, its own service principal) → app →
+  what-if job or plan store. The app has no Unity Catalog rights; keep reading in Genie, where the user's own rights apply.
+- **What changes something is confirmed.** Tools without `readOnlyHint` make Genie ask the user before each call.
+- **Approval is not a matter of instructions.** The instructions say that the agent cannot approve, and the database refuses it anyway (Step 8).
+- **A recommendation stands next to the current one.** `recommend_what_if` moves the simulated plans of one what-if to `recommended`, both or
+  none, and only if they were compared with the latest plan. The next new plan supersedes it if nobody approved it.
+- **Limits:** Agent mode only; no tools when a service principal asks, so nothing runs unattended; one shared login, so the app cannot
+  tell users apart. Registering a Databricks App as your own MCP service was documented as not supported in December 2026, although it
+  worked. If you need support today, unattended runs or MLflow traces, build an agent on Model Serving with the same tools.
+- **Pitfalls:** Genie can show the tools under changed names, so refer to them in the instructions by what they do. After a change to the
+  tools, test in a new conversation. The connection's secret expires. The Genie API returns `response.incomplete` when it waits for a
+  confirmation; answer it only with the user's consent.
 
 **What-if tool.** `notebooks/19_what_if.ipynb` (job `jobs/what_if.json`) takes up to three changes as JSON: `supplier_shutdown`,
 `machine_down` (both with weeks) and `service_level`. It runs the planning notebooks themselves in a temporary schema, compares
 shortages, late orders, purchases and safety stock with the current plan, drops the schema, and keeps the answer in
-`monitoring.what_if_result`. The current plan is never written. `13` and `14` take the changes through the widget `changes`, which is
+`monitoring.what_if_result` and the plan as `simulated` versions in the plan store. The current plan is never written. `13` and `14` take the changes through the widget `changes`, which is
 empty in normal runs; a service level also needs `11` and `12`.
 - To add a kind of change: its fields in `what_if.FIELDS`, its text in `describe()`, and its effect in the module that plans with it.
 - Say what the answer does not cover. "No difference" can mean that the supplier has no deliveries in those weeks, or that its items

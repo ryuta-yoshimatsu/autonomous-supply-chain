@@ -26,7 +26,9 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). Report security issues as described in
 | [statsforecast](https://github.com/Nixtla/statsforecast) | Demand forecast (through MMF) | Apache 2.0 |
 | [prophet](https://github.com/facebook/prophet) | Demand forecast (through MMF) | MIT |
 | [sktime](https://github.com/sktime/sktime) | Demand forecast (through MMF) | BSD 3-Clause |
-| [psycopg](https://github.com/psycopg/psycopg) | Plan store | LGPL 3.0 |
+| [psycopg](https://github.com/psycopg/psycopg) | Plan store, agent tools | LGPL 3.0 |
+| [fastmcp](https://github.com/jlowin/fastmcp) | Agent tools | Apache 2.0 |
+| [uvicorn](https://github.com/encode/uvicorn) | Agent tools | BSD 3-Clause |
 | [databricks-sdk](https://github.com/databricks/databricks-sdk-py) | Notebooks, app | Apache 2.0 |
 | [databricks-sql-connector](https://github.com/databricks/databricks-sql-python) | App | Apache 2.0 |
 | [pytest](https://github.com/pytest-dev/pytest) | Tests | MIT |

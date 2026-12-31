@@ -1,0 +1,9 @@
+command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]
+
+env:
+  # Bind the what-if job as a resource named "what_if_job" (permission: can manage run).
+  - name: WHAT_IF_JOB_ID
+    valueFrom: what_if_job
+  # Bind a Lakebase resource named "postgres" (the plan store); it also injects PGHOST, PGUSER and PGDATABASE.
+  - name: LAKEBASE_ENDPOINT
+    valueFrom: postgres

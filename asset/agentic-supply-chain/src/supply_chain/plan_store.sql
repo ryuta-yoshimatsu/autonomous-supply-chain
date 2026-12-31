@@ -135,6 +135,16 @@ CREATE TABLE IF NOT EXISTS {schema}.refused_transition (
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 
+-- Every call of the agent's tools app, with its answer. The app may only add rows.
+CREATE TABLE IF NOT EXISTS {schema}.agent_tool_call (
+  call_id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tool       text NOT NULL,
+  arguments  jsonb NOT NULL DEFAULT '{}'::jsonb,
+  answer     text,
+  db_user    text NOT NULL DEFAULT session_user,
+  called_at  timestamptz NOT NULL DEFAULT now()
+);
+
 ALTER TABLE {schema}.plan_transition_log ADD COLUMN IF NOT EXISTS db_user text;   -- the login behind `actor`; empty in old rows
 ALTER TABLE {schema}.plan_transition_log ALTER COLUMN db_user SET DEFAULT session_user;
 

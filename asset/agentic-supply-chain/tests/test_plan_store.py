@@ -1,5 +1,6 @@
 """Plan store tests on a real Lakebase database, in a schema of their own that is dropped at the end. Skipped if there is no project."""
 
+import importlib.util
 import os
 import uuid
 
@@ -194,3 +195,80 @@ def test_only_a_missing_project_means_no_decisions_yet(database):
     assert PlanStore(Widgets(lakebase_project=f"none-{uuid.uuid4().hex[:8]}")).planner_decisions("2026-01-05") == []
     with pytest.raises(NotFound):                                     # a wrong branch must not drop decisions silently
         PlanStore(Widgets(lakebase_branch="does-not-exist")).planner_decisions("2026-01-05")
+
+
+# --- what-ifs and the agent ---
+def load_what_if(store, name, run_id):
+    with store.connect() as conn:
+        scenario = store.what_if(conn, name, "supplier closed", {"base_plan_id": "run1"})
+        return store.load_version(conn, scenario, "SUPPLY", "test", run_id, "What-if", "2026-01-05", 1, {}, [], "test", status="simulated")
+
+
+def test_a_what_if_replaces_nothing(store):
+    load(store, "run1")
+    load_what_if(store, "a", "what-if1")
+    assert statuses(store) == {"run1": "recommended", "what-if1": "simulated"}
+
+
+def test_an_agent_can_recommend_a_what_if_but_not_approve_it(store):
+    version = load_what_if(store, "a", "what-if1")
+    assert move(store, version, "recommended", "agent", "agent") == "recommended"
+    assert move(store, version, "approved", "agent", "agent").startswith("refused")
+    assert statuses(store) == {"what-if1": "recommended"}
+
+
+def test_a_new_plan_replaces_recommended_what_ifs_but_the_same_plan_does_not(store):
+    load(store, "run1")
+    move(store, load_what_if(store, "a", "what-if1"), "recommended", "agent", "agent")
+    load(store, "run1")                                                # loaded again, nothing new
+    assert statuses(store)["what-if1"] == "recommended"
+    load(store, "run2")
+    assert statuses(store) == {"run1": "superseded", "what-if1": "superseded", "run2": "recommended"}
+
+
+def test_an_approver_cannot_be_the_agent(store):
+    with pytest.raises(ValueError, match="approver list"):
+        store.migrate(agent_service_principal=store.user)
+
+
+# --- the agent's own code in apps/agent_tools ---
+@pytest.fixture
+def agent(store, monkeypatch):
+    path = os.path.abspath("../apps/agent_tools/store.py")
+    if not os.path.exists(path):
+        pytest.skip("apps/agent_tools is not next to the tests")
+    spec = importlib.util.spec_from_file_location("agent_store", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def connect():
+        conn = store.connect()
+        conn.row_factory = psycopg.rows.dict_row
+        return conn
+    monkeypatch.setattr(module, "S", store.schema)
+    monkeypatch.setattr(module, "connect", connect)
+    return module
+
+
+def test_the_agent_recommends_next_to_the_current_plan(store, agent):
+    load(store, "run1")
+    load_what_if(store, "7", "what-if7")
+    assert agent.recommend("7", "a reason").startswith("Recommended")
+    assert statuses(store) == {"run1": "recommended", "what-if7": "recommended"}
+    assert "already recommended" in agent.recommend("7", "a reason")
+    assert "no saved plan" in agent.recommend("8", "a reason")
+
+
+def test_the_agent_does_not_recommend_an_outdated_what_if(store, agent):
+    load(store, "run1")
+    load_what_if(store, "7", "what-if7")                       # made on run1
+    load(store, "run2")
+    assert "newer plan" in agent.recommend("7", "a reason")
+    assert statuses(store)["what-if7"] != "recommended"
+
+
+def test_the_agents_calls_are_logged(store, agent):
+    agent.log("start_what_if", {"question": "x"}, "started")
+    with store.connect() as conn:
+        assert conn.execute(f"SELECT tool, arguments, answer FROM {store.schema}.agent_tool_call").fetchall() == [
+            ("start_what_if", {"question": "x"}, "started")]
