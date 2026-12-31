@@ -1,0 +1,19 @@
+{
+  "name": "agentic supply chain - replan",
+  "description": "Plan again with the planner's decisions: schedule (13), material plan and purchases (12, capacity pass), new recommended plans (14). Started from the Twin Explorer app.",
+  "max_concurrent_runs": 1,
+  "parameters": [
+    {"name": "monitoring_schema", "default": "monitoring"},
+    {"name": "lakebase_project", "default": "agentic-supply-chain"},
+    {"name": "lakebase_branch", "default": "production"},
+    {"name": "requested_by", "default": ""}
+  ],
+  "tasks": [
+    {"task_key": "schedule", "max_retries": 0, "disable_auto_optimization": true,
+     "notebook_task": {"notebook_path": "<notebooks_dir>/13_production_schedule"}},
+    {"task_key": "purchases", "depends_on": [{"task_key": "schedule"}], "max_retries": 0, "disable_auto_optimization": true,
+     "notebook_task": {"notebook_path": "<notebooks_dir>/12_mrp", "base_parameters": {"capacity_pass": "true"}}},
+    {"task_key": "plan_store", "depends_on": [{"task_key": "purchases"}], "max_retries": 0, "disable_auto_optimization": true,
+     "notebook_task": {"notebook_path": "<notebooks_dir>/14_plan_store"}}
+  ]
+}

@@ -50,6 +50,8 @@ asset/agentic-supply-chain/
     14_plan_store                      plan versions, approvals and audit log in Lakebase
     15_control_tower_dashboard         creates the dashboard
     16_genie_space                     creates the Genie space
+  jobs/
+    replan.json                        job behind the app's "Replan now" button
   apps/
     twin_explorer/                     Streamlit app, with its own README
 ```

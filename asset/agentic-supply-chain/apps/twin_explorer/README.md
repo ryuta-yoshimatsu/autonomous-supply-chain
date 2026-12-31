@@ -12,9 +12,12 @@ filter and drill down into any series' metric time-series.
   user-auth scope (configured on the app) and workspace user-auth enablement.
 
 - **Planner decisions:** the Issues page shows late production with two options. The planner's choice is saved in the plan store
-  (Lakebase, `plan_store.planner_decision`) and applied the next time notebooks `13`, `12` (`capacity_pass=true`) and `14` run.
-  The app writes with its **own service principal**, which can only read and add rows in that table; the signed-in user's email is
-  saved with each decision. Any user who can open the app can decide, so limit `CAN_USE` on the app to planners.
+  (Lakebase, `plan_store.planner_decision`) and used in the next replan. **Replan now** starts the job in
+  [`jobs/replan.json`](../../jobs/replan.json), which runs notebooks `13`, `12` (`capacity_pass=true`) and `14` (2 to 4 minutes, one
+  run at a time). The new plans are recommendations that still need approval.
+  The app writes with its **own service principal**, which can only read and add rows in that table and
+  run that one job; the signed-in user's email is
+  saved with each decision. Any user who can open the app can decide and replan, so limit `CAN_USE` on the app to planners.
 
 ## Layout
 ```
@@ -23,6 +26,7 @@ twin_explorer/
   twins.py          # per-twin config: tables, keys, filters, KPIs, display + chart columns
   backend.py        # SQL warehouse data access (cached)
   store.py          # planner decisions in Lakebase (read and add)
+  replan.py         # start and follow the replan job
   app.yaml          # Databricks Apps config (command + resource/env)
   requirements.txt
 ```
@@ -32,6 +36,7 @@ twin_explorer/
 - a SQL warehouse resource bound under the key **`sql_warehouse`** (injected as `DATABRICKS_WAREHOUSE_ID`),
 - a Lakebase resource bound under the key **`postgres`** (injected as `LAKEBASE_ENDPOINT`; it also sets `PGHOST`, `PGUSER`,
   `PGDATABASE`),
+- a job resource bound under the key **`replan_job`** (injected as `REPLAN_JOB_ID`),
 - `TWIN_CATALOG` / `TWIN_SCHEMA` (default `mickmickstableawscoff_catalog` / `monitoring`).
 
 ## Run locally
@@ -49,10 +54,15 @@ databricks apps create twin-explorer
 databricks sync . /Workspace/Users/<you>/twin_explorer
 databricks apps deploy twin-explorer --source-code-path /Workspace/Users/<you>/twin_explorer
 ```
-Add the SQL warehouse (key `sql_warehouse`) and Lakebase (key `postgres`) resources to the app before deploying, and set the **`sql`**
+Create the replan job (it runs as you, so the notebooks keep their permissions):
+```bash
+sed "s#<notebooks_dir>#/Workspace/Users/<you>/agentic-supply-chain/notebooks#" ../../jobs/replan.json > /tmp/replan.json
+databricks jobs create --json @/tmp/replan.json
+```
+Add the SQL warehouse (key `sql_warehouse`), Lakebase (key `postgres`) and job (key `replan_job`) resources to the app before deploying, and set the **`sql`**
 user-auth scope:
 ```bash
-databricks apps update twin-explorer --json '{"name":"twin-explorer","user_api_scopes":["sql"],"resources":[{"name":"sql_warehouse","sql_warehouse":{"id":"<warehouse-id>","permission":"CAN_USE"}},{"name":"postgres","postgres":{"branch":"projects/<project>/branches/<branch>","database":"projects/<project>/branches/<branch>/databases/<database>","permission":"CAN_CONNECT_AND_CREATE"}}]}'
+databricks apps update twin-explorer --json '{"name":"twin-explorer","user_api_scopes":["sql"],"resources":[{"name":"sql_warehouse","sql_warehouse":{"id":"<warehouse-id>","permission":"CAN_USE"}},{"name":"postgres","postgres":{"branch":"projects/<project>/branches/<branch>","database":"projects/<project>/branches/<branch>/databases/<database>","permission":"CAN_CONNECT_AND_CREATE"}},{"name":"replan_job","job":{"id":"<job-id>","permission":"CAN_MANAGE_RUN"}}]}'
 ```
 Then run notebook `14` with the widget `app_service_principal` set to the app's service principal client id, so it may read and add
 decisions.

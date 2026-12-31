@@ -311,7 +311,9 @@ stock. The engine does not choose. The planner chooses in the app, which adds a 
 `plan_store.planner_decision` (Lakebase, append-only; `RESET` undoes). In the next run `13` applies the latest decision per item and
 due week and leaves all other orders in their week, `12` then plans purchases and PO messages on that schedule, and `14` stores
 the result as a new recommended plan. A decision is not applied, and is asked again, when more is late than was decided or the
-chosen week is full or past. `13` fails if the store cannot be reached: a decision must never be ignored silently. nb 14 loads the feasible pass as the
+chosen week is full or past. `13` fails if the store cannot be reached: a decision must never be ignored silently.
+The app's **Replan now** button starts `jobs/replan.json` (`13` → `12` capacity pass → `14`, one run at a time). It is active when a
+decision changed since the current schedule was made, or when the last replan failed. nb 14 loads the feasible pass as the
 `SUPPLY` version (engine `mrp_capacity_pass`) when it was built on the current unconstrained run. v1 limits: shortages are reported, not re-scheduled (no
 iteration back into nb 13); supplier limits are demo seed values.
 **Test it** by changing inputs only, in a scratch schema: raise demand, slip a PO, cut a supplier's capacity. PO messages

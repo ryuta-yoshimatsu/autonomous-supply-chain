@@ -11,6 +11,7 @@ import streamlit as st
 
 import backend
 import network
+import replan
 import store
 from twins import TWINS
 
@@ -214,12 +215,14 @@ def issue_data(row) -> dict:
 def render_decisions(ev, user_id: str, token):
     """Late production: ask the planner, save the choice, and show what was decided. Shown above the list of issues."""
     todo = [(row, data) for _, row in ev.iterrows() if (data := issue_data(row)).get("decision_needed")]
-    made, made_at, used = [], None, set()
+    made, made_at, used, changed = [], None, set(), False
     ready = store.available() and "@" in user_id
     if store.available():
         try:
-            made = store.latest()
+            latest = store.latest()
             made_at, used = backend.plan_state(user_id, token)
+            made = [d for d in latest if d["option"] != "RESET"]
+            changed = any(pd.to_datetime(d["decided_at"], utc=True) > made_at for d in latest)
         except Exception as e:
             ready = False
             st.warning(f"Decisions cannot be read or saved right now: {type(e).__name__}: {e}")
@@ -230,6 +233,8 @@ def render_decisions(ev, user_id: str, token):
 
     if msg := st.session_state.pop("decision_msg", None):
         st.success(msg)
+    if replan.available():
+        render_replan(changed, ready, user_id)
     if todo:
         st.subheader(f"Decisions needed ({len(todo)})")
     for row, data in todo:
@@ -241,24 +246,57 @@ def render_decisions(ev, user_id: str, token):
                 _save(dict(issue_id=row["issue_id"], option=opt["option"], label=opt["label"], title=row["title"],
                            material=data["material"], plant=data["plant"], due_week_start=data["due_week_start"],
                            accepted_week_start=opt["week_start"], qty=data["qty"], moves=opt["moves"], note=note), user_id,
-                      f"Saved: {opt['label']}. The next run plans with it.")
+                      f"Saved: {opt['label']}. Press Replan now to plan with it.")
 
             render_options(data["options"], choose if ready else None, row["issue_id"])
-            st.caption("The next run updates the schedule, the material plan and the purchases. Nothing is sent to suppliers."
+            st.caption("Your choice is used in the next replan, which updates the schedule, the material plan and the purchases. Nothing is sent to suppliers."
                        if ready else "Choosing needs a signed-in user and the plan store connection.")
     if waiting or applied:
         st.subheader(f"Decisions made ({len(waiting) + len(applied)})")
     for d in waiting + applied:
         with st.container(border=True):
             c1, c2 = st.columns([6, 1])
-            state = "Waiting for the next run" if d in waiting else "Used in the current plan"
+            state = "Waiting for a replan" if d in waiting else "Used in the current plan"
             c1.markdown(f"**{d['label']}** · {(d['title'] or d['material']).removeprefix('Decision needed: ')}")
             c1.caption(f"{state} · {d['decided_by']}, {d['decided_at']:%Y-%m-%d %H:%M} UTC" + (f" · {d['note']}" if d["note"] else ""))
             if c2.button("Undo", key=f"undo_{d['decision_id']}", disabled=not ready):
                 _save(dict(d, option="RESET", label="Undone", moves=[], note=None), user_id,
-                      "Undone. The next run asks again if the orders are still late.")
+                      "Undone. Replan to take it out of the plan; you are asked again if the orders are still late.")
     if todo or waiting or applied:
         st.divider()
+
+
+@st.fragment(run_every=10)
+def render_replan(changed: bool, ready: bool, user_id: str):
+    """The "Replan now" button and the progress of the replan. Refreshes itself every 10 seconds."""
+    try:
+        run = replan.last_run()
+    except Exception as e:
+        st.warning(f"The replan job cannot be reached: {type(e).__name__}: {e}")
+        return
+    if replan.newly_finished(run) or (run and not run["running"] and st.session_state.get("replan_watching") == run["run_id"]):
+        st.session_state.pop("replan_watching", None)
+        st.cache_data.clear()      # show the new plan, not the cached one
+        st.rerun()
+    if run and run["running"]:
+        st.session_state["replan_watching"] = run["run_id"]
+        st.info(f"Replanning, step {min(run['step'], len(replan.STEPS))} of {len(replan.STEPS)}: {run['step_name']} · "
+                f"{run['seconds'] // 60} min {run['seconds'] % 60} s · started by {run['by']}. This usually takes 2 to 4 minutes.")
+        return
+    failed = bool(run) and not run["ok"]
+    if failed:
+        st.error(f"The last replan failed at step {run['step']}: {run['step_name']}. The plan may be only partly updated. Try again.")
+    c1, c2 = st.columns([1, 5], vertical_alignment="center")
+    if c1.button("Replan now", key="replan", type="primary", disabled=not ready or not (changed or failed)):
+        try:
+            replan.start(user_id, run)
+        except Exception as e:
+            st.error(f"Not started: {type(e).__name__}: {e}")
+            return
+        st.rerun(scope="fragment")
+    last = f" Last replan: {pd.to_datetime(run['started'], unit='s'):%Y-%m-%d %H:%M} UTC, by {run['by']}." if run else ""
+    c2.caption(("A decision changed since the current plan was made. Replan to update the schedule, purchases and PO messages."
+                if changed else "The current plan includes all decisions.") + last)
 
 
 def _save(decision: dict, user_id: str, message: str):

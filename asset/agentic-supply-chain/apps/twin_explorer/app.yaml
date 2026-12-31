@@ -11,3 +11,6 @@ env:
   # Bind a Lakebase resource named "postgres" (the plan store); it also injects PGHOST, PGUSER and PGDATABASE.
   - name: LAKEBASE_ENDPOINT
     valueFrom: postgres
+  # Bind the replan job as a resource named "replan_job" (permission: can manage run).
+  - name: REPLAN_JOB_ID
+    valueFrom: replan_job

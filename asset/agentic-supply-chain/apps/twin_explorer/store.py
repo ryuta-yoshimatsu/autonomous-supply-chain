@@ -36,11 +36,10 @@ def _connect():
 
 
 def latest() -> list[dict]:
-    """The latest decision per issue and due week, without the undone ones."""
+    """The latest decision per issue and due week. An undone one has option `RESET`."""
     with _connect() as conn:
-        rows = conn.execute(f"""SELECT DISTINCT ON (issue_id, due_week_start) *
+        return conn.execute(f"""SELECT DISTINCT ON (issue_id, due_week_start) *
                                 FROM {TABLE} ORDER BY issue_id, due_week_start, decision_id DESC""").fetchall()
-    return [r for r in rows if r["option"] != "RESET"]
 
 
 def save(d: dict, user: str) -> None:
