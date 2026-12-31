@@ -29,7 +29,7 @@ planning engines, agent) reads from the twins, not from raw source tables.
 
 - **Source/gold is read-only.** All derived state goes to a separate schema (default
   `monitoring`), including the demand forecast: Step 3 writes `monitoring.demandplan` by default
-  (`forecast_output_table` widget in `02`; `04` reads it via its `forecast_table` widget).
+  (`forecast_output_table` widget in `03`; `04` reads it via its `forecast_table` widget).
 - **Agentic, not autonomous.** The agent diagnoses, recommends, simulates, and asks for
   approval. Consequential actions require a human gate.
 - **Stable core, pluggable logic.** Config only for enumerable variation (source/column
@@ -37,6 +37,16 @@ planning engines, agent) reads from the twins, not from raw source tables.
   tools) lives in code with extension points.
 - **Gate actions on data freshness.** If the relevant twin's data is stale or incomplete,
   the agent stops at diagnosis and escalation rather than acting.
+
+## Code layout
+- **Notebooks show the steps, `src/supply_chain/` holds the shared logic.** SQL on your source tables, configuration and result
+  checks stay in the notebooks. Planning logic, and everything used by more than one notebook, belongs in a module:
+  `settings.py` (catalogs, schemas, plan store), `run.py` (`Run`: names, widgets, `param()`, `save()`, column descriptions), `issues.py`,
+  `safety_stock.py`, `inventory_policy.py`, `mrp.py`, `scheduling.py`, `purchasing.py`, `late_production.py`, `plan_store.py` + `.sql`.
+- Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
+  in the workspace. There is nothing to build or install.
+- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01`, `16` and `17` are for the setup.
+- After changing a module, run `tests/run_tests`: small examples with known answers, no tables needed.
 
 ## Build order
 
@@ -49,7 +59,7 @@ Copy this checklist and track your own progress. Steps 1–8 have notebooks; Ste
 - [ ] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
 - [ ] Step 5: KPI / control tower / twin views (AI/BI dashboard + Genie + network app)
 - [ ] Step 6: Issues + alerts
-- [ ] Step 7: Planning engines (inventory policy, MRP, production schedule, capacity pass)
+- [ ] Step 7: Planning engines (inventory policy, material requirements, production schedule, purchase plan)
 - [ ] Step 8: Plan-of-record + scenario store (Lakebase)
 - [ ] Step 9: Agentic orchestration
 ```
@@ -68,7 +78,7 @@ Notebook: `notebooks/01_source_mapping_and_readiness_assessment.ipynb`.
 The demand forecast is an **input** to the Demand Twin and everything downstream. **Skip this
 step if a populated demand forecast already exists** (check Step 2). Run it only when the
 forecast is missing or empty — e.g. a target table exists but has no rows.
-Notebook: `notebooks/02_generate_demand_forecast.ipynb`.
+Notebook: `notebooks/03_generate_demand_forecast.ipynb`.
 It uses [Many Model Forecasting (MMF)](https://github.com/databricks-industry-solutions/many-model-forecasting), pinned to one
 commit: `run_forecast` backtests and forecasts every series with several statistical models (seasonal naive, ETS, ARIMA,
 Croston, Prophet), `calibrate_intervals` corrects their weekly intervals, and each series takes the model with the lowest
@@ -77,18 +87,18 @@ MMF's tables go to the `forecasting` schema (`demand_*`, rebuilt each run); `11`
 The accuracy of the chosen model is stored on the forecast rows (`ForecastModel`, `BacktestWMAPE` / `BacktestBias` /
 `BacktestMAE` / `BacktestPICoverage` / `BacktestPoints`); `04` reads them for the demand twin.
 
-> **Pitfalls.** (1) Train on complete weeks only: a running week looks like a drop in demand. `02` leaves it out and publishes
+> **Pitfalls.** (1) Train on complete weeks only: a running week looks like a drop in demand. `03` leaves it out and publishes
 > from the first full week after it. (2) MMF dates weeks by their Sunday; the twins use Mondays. (3) MMF's weekly defaults use a
 > 4-week season: set `season_length` yourself. (4) ARIMA with a 52-week season takes minutes per backtest window.
 > (5) On serverless, MMF at the pinned commit runs all series in one task, one after another: the table is small, so Spark does
-> not split it, and `spark.sql.shuffle.partitions` does not help. `02` repartitions the data by series first; keep that step.
+> not split it, and `spark.sql.shuffle.partitions` does not help. `03` repartitions the data by series first; keep that step.
 
 ### Step 4 — Digital twin state layer
 Build five separate twins, **one notebook per twin**, in this order (each is independently
 runnable and schedulable):
 
 ```
-- [ ] 03_planning_config.ipynb     -> planning_config            (governed params + supplier limits — run BEFORE the twins)
+- [ ] 02_planning_config.ipynb     -> planning_config            (governed params + supplier limits — run BEFORE the twins)
 - [ ] 04_demand_twin.ipynb         -> demand_twin_current        + demand_twin_metrics_timeseries
 - [ ] 05_inventory_twin.ipynb      -> inventory_twin_current     + inventory_twin_metrics_timeseries
 - [ ] 06_procurement_twin.ipynb    -> procurement_twin_current   + procurement_twin_metrics_timeseries
@@ -97,14 +107,14 @@ runnable and schedulable):
 - [ ] 09_relationship_layer.ipynb  -> v_network_nodes            + v_network_edges (graph views)
 ```
 
-Seed **`03_planning_config`** first (governed thresholds/params the twins read via `cfg(...)`),
+Seed **`02_planning_config`** first (governed thresholds/params the twins read via `run.param(...)`),
 then start with **demand** then **inventory** (inventory connects everything), then procurement,
-production, distribution. (`03_planning_config` is described in detail under Step 6 — it is
+production, distribution. (`02_planning_config` is described in detail under Step 6 — it is
 numbered early so its parameters exist before any detection notebook consumes them.)
 
 **Reproducible per-twin procedure** (follow for every twin notebook):
-1. **Config cell** — `source_*` / `target_*` / `monitoring_schema` widgets, plus a source
-   column mapping block (`COL_*`) and a `REFRESH_ID`. Only this cell changes per business.
+1. **Config cell** — `run = Run(spark, dbutils)` (catalogs and schemas from `settings.py`, widgets can override them), plus the
+   source tables and column mapping. Only this cell changes per business.
 2. **Build inputs** — read from `gold` (+ other twins/forecast where the twin *consumes*,
    never redefines, their metrics) into temp views. Exclude rejected/irrelevant rows.
 3. **`<twin>_twin_current`** — one row per the twin's natural key (the series/entity grain),
@@ -113,8 +123,8 @@ numbered early so its parameters exist before any detection notebook consumes th
 4. **`<twin>_twin_metrics_timeseries`** — curated per-period metrics for the twin (trends,
    anomaly, plan-vs-actual), **not** a blind full copy of current. Include a `period_type`
    where past vs forward (forecast/projection) coexist.
-5. **Write** both with `mode("overwrite")` + `option("overwriteSchema","true")` — twins are
-   **rebuilt deterministically from source each run (idempotent)**. Add a table `COMMENT`.
+5. **Write** both with `run.save(df, name, comment)` — twins are **rebuilt deterministically from source each run
+   (idempotent)**. It adds `refresh_id` / `generated_at` and the table comment; `run.describe()` sets the column descriptions.
 6. **Verify** — sample `current` and show timeseries row counts by `period_type`.
 
 **Conventions:** pure SQL/DataFrame (serverless-safe — no `.cache()`/`.persist()`); read
@@ -132,11 +142,11 @@ server or use the CLI/SDK as the notebooks do. KPIs are computed directly over t
 tables in the dashboard dataset SQL and by Genie. (An earlier version also built one UC metric view per
 twin; nothing read them, so they were dropped. Add metric views back only when several consumers must
 share the same KPI definitions.)
-1. **AI/BI dashboard** "Supply Chain Control Tower" — `notebooks/15_control_tower_dashboard.ipynb`
+1. **AI/BI dashboard** "Supply Chain Control Tower" — `notebooks/16_control_tower_dashboard.ipynb`
    (deploys via SDK `POST /api/2.0/lakeview/dashboards` then `/published`). 7 datasets (tested first),
    cross-twin KPI counters + per-domain bar charts + detail tables. Rules: **test every dataset SQL
    before deploying**; widget `fields[].name` must equal `encodings.fieldName`.
-2. **Genie Space** "Supply Chain Digital Twins" — `notebooks/16_genie_space.ipynb` (builds the
+2. **Genie Space** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
    `serialized_space`: `version: 2`, `data_sources.tables` [**sorted by identifier**],
    `instructions.text_instructions`; creates via `POST /api/2.0/genie/spaces`). Points at the 10 twin
    tables (`*_twin_current` + `*_twin_metrics_timeseries`) with tailored guidance (grain per twin,
@@ -191,10 +201,10 @@ only. Events are input to the agent's what-if tool (Step 9).
 `notebooks/10_issues.ipynb` → `monitoring.issues`. Derives typed
 issues from the `*_twin_current` tables (SUPPLIER_RISK / LOW_OTIF, BOTTLENECK / LOW_YIELD,
 FULFILLMENT_RISK / LOW_FILL, FORECAST_DRIFT) with a common shape, deterministic `issue_id`
-(`sha2(issue_type|entity_id|plant|channel)`), default `owner`/`status='open'`; thresholds are config at the top.
-**Ownership rule:** every notebook that writes issues deletes and re-appends **only its own issue types**
+(`sha2(issue_type|entity_id|plant|channel)`), default `owner`/`status='open'`; thresholds come from `planning_config`.
+**Ownership rule:** every notebook that writes issues replaces **only its own issue types** (`issues.replace()`)
 and never edits another notebook's rows — `10` the twin detections, `11` STOCKOUT / LOW_COVER / OVERSTOCK
-(with the policy's `recommended_action`), `12` / `13` their planning exceptions. Any notebook can
+(with the policy's `recommended_action`), `13` CAPACITY_OVERLOAD, `14` PO_MISMATCH / MATERIAL_SHORTAGE / LATE_PRODUCTION. Any notebook can
 be re-run alone without losing or duplicating anyone else's issues.
 Status, owner and notes are kept in Lakebase (Step 8); an issue that a run no longer finds is resolved there. Surfaced as an
 **Issues view** in the Twin Explorer app (`apps/twin_explorer` — filter by function/severity/status; drill to the affected
@@ -202,11 +212,9 @@ entity's twin rows via `backend.node_drilldown`).
 
 > **One table for thresholds.** All tunable parameters (detection thresholds +
 > inventory-policy defaults) live in one governed table, **`monitoring.planning_config`**, built by
-> `notebooks/03_planning_config.ipynb` (key–value with `scope_type`/`scope_value` overrides;
-> `MATERIAL` > `MATERIAL_GROUP` > `PLANT` > `GLOBAL`). Twins (`05`/`06`/`08`) and issues (`10`) read their thresholds through a
-> `cfg(key, default)` helper (falls back to the built-in default). It is numbered **`03`** — before
-> the twins — so its parameters exist before any detection notebook consumes them; the `cfg(...)`
-> fallback remains only as a safety net. Data-derived params (lead time, demand stats) stay
+> `notebooks/02_planning_config.ipynb` (key–value with `scope_type`/`scope_value` overrides;
+> `MATERIAL` > `MATERIAL_GROUP` > `PLANT` > `GLOBAL`). Every notebook reads them with
+> `run.param(key, default)`; the default is only a safety net for a missing table or parameter. Data-derived params (lead time, demand stats) stay
 > in the twins and are **not** duplicated here. The planning engine reads its parameters
 > (`service_level`, `review_period_days`, MOQ, costs, ...) from the same table. The same table holds the
 > limits the source lacks: `SUPPLIER_MATERIAL` rows (`scope_value = supplier|material[|plant]`; weekly capacity, MOQ,
@@ -238,7 +246,7 @@ items → `PO` (supplier lead time from the procurement twin); produced sold ite
 lead time from the production twin; the order-up-to level is an **MPS signal** for the scheduler). Items
 with **dependent demand only** (components/intermediates consumed in production — packaging, dairy, bulk)
 are tagged `MRP_DEPENDENT` and get **no** reorder point — their demand is netted by the **MRP engine**
-(BOM explosion of the finished-goods plan, next). For an item with both independent and dependent demand
+(material requirements, next). For an item with both independent and dependent demand
 (e.g. green beans sold *and* roasted), the engine covers only the independent (sales) portion; MRP adds
 the dependent portion. **Assumptions:** primary
 supplier = largest PO volume (single-source); lead time = mean recorded actual rounded up to whole weeks
@@ -246,9 +254,9 @@ supplier = largest PO volume (single-source); lead time = mean recorded actual r
 sales forecast only. `# TODO — EXTEND`: lead-time variability,
 fill-rate targets, real-time feeds (`R→0`).
 
-**MRP / supply plan (time-phased, consistent with `11`).** `notebooks/12_mrp.ipynb` →
-`monitoring.mrp_plan` (weekly grain, `pass = 'unconstrained'`; this pass rewrites the whole table, so a feasible pass
-built on an older run never lingers). It **consumes the
+**Material requirements (time-phased MRP, consistent with `11`).** `notebooks/12_material_requirements.ipynb` →
+`monitoring.mrp_plan` (weekly grain, `pass = 'unconstrained'`; it rewrites the whole table, so a feasible plan
+built on an older run never lingers). The planning code (`mrp.plan()`) is shared with `14`. It **consumes the
 nb 11 policy** (`order_up_to_level` `S*` + `safety_stock`) and applies it **week by week** across the horizon:
 walk projected inventory forward using the **weekly** demand forecast; each week, if the projected balance drops
 below safety, plan a receipt — **make-to-stock finished** order up to `S*`, **make-to-order finished** (beverages,
@@ -279,21 +287,21 @@ split into `ceil(qty / typical order size)` equal orders (typical size = median 
 Capacity per week = `sched_working_days_per_week` × `EffectiveDailyCapacityMinutes` × `sched_max_utilisation` (all in
 `planning_config`). Heuristic, forward week by week: load orders due now or overdue (earliest due first); if any of the
 next `sched_max_pull_forward_weeks` weeks needs more than capacity, pull its orders forward (setup groups already
-running first); leftovers roll over and become late (a planner decision, see the capacity pass). Within a week, setup groups run in the minimum-changeover
+running first); leftovers roll over and become late (a planner decision, see the purchase plan). Within a week, setup groups run in the minimum-changeover
 permutation from the previous week's end state (`setupmatrix` minutes × `AZNOR`, line-wide; a missing pair costs the
 work centre's worst transition). Effective minutes map proportionally onto the Mon–Fri shift for start/finish
-timestamps. nb 14 loads the schedule as a `PRODUCTION` plan version. v1 limits: no factory-calendar holidays, roast → pack precedence only at week level, café stations not scheduled.
+timestamps. nb 15 loads the schedule as a `PRODUCTION` plan version. v1 limits: no factory-calendar holidays, roast → pack precedence only at week level, café stations not scheduled.
 `# TODO — EXTEND`: OR-Tools CP-SAT, holidays, order-level precedence.
 
-**MRP capacity pass + PO messages + supplier limits (report v1).** Closes the loop from the schedule back
+**Purchase plan: feasible plan, PO messages, supplier limits.** Closes the loop from the schedule back
 to purchasing. `notebooks/06_procurement_twin.ipynb` puts the supplier facts MRP needs on `procurement_twin_current`
 (supplier × material): planning `lead_time_weeks`, `p80_lead_time_days`, latest `unit_price` (full PO history), plus
 `weekly_capacity` / `min_order_qty` / `order_multiple` from the `SUPPLIER_MATERIAL` rows of `planning_config`
 (plant-specific row beats an all-plants row; no row = unconstrained; limit rows that match no supplier × material are
-printed as warnings). No such master exists in gold, so nb 03 inserts **demo seed** rows for the bean and bag/label
+printed as warnings). No such master exists in gold, so nb 02 inserts **demo seed** rows for the bean and bag/label
 suppliers only when missing (`is_synthetic` on the twin; widget `seed_demo_supplier_overrides`) — replace them with real
 master data (e.g. SAP EINE `NORBM` / `MINBM` / `BSTRF`). No engine code references specific supplier or material ids.
-The job runs `12_mrp` a second time with widget `capacity_pass=true` (after `13`); it writes the `pass = 'feasible'` rows
+`notebooks/14_purchase_plan.ipynb` runs `mrp.plan()` again with the schedule of `13` and writes the `pass = 'feasible'` rows
 of `monitoring.mrp_plan` (replaces only those rows): routed materials are **fixed to the finite schedule** (start week
 consumes components, receipt at the start of the next week), components re-netted, and purchased materials **sourced
 against the supplier limits** — cheapest active supplier that can deliver on time with capacity left, MOQ / multiple
@@ -309,11 +317,11 @@ orders earlier than the pull-forward limit allows (`EXPEDITE`), or accept the la
 planning again with that change: line time, component stock, supplier lead time and capacity, orders that must wait, finished
 stock. The engine does not choose. The planner chooses in the app, which adds a row to
 `plan_store.planner_decision` (Lakebase, append-only; `RESET` undoes). In the next run `13` applies the latest decision per item and
-due week and leaves all other orders in their week, `12` then plans purchases and PO messages on that schedule, and `14` stores
+due week and leaves all other orders in their week, `14` then plans purchases and PO messages on that schedule, and `15` stores
 the result as a new recommended plan. A decision is not applied, and is asked again, when more is late than was decided or the
 chosen week is full or past. `13` fails if the store cannot be reached: a decision must never be ignored silently.
-The app's **Replan now** button starts `jobs/replan.json` (`13` → `12` capacity pass → `14`, one run at a time). It is active when a
-decision changed since the current schedule was made, or when the last replan failed. nb 14 loads the feasible pass as the
+The app's **Replan now** button starts `jobs/replan.json` (`13` → `14` → `15`, one run at a time). It is active when a
+decision changed since the current schedule was made, or when the last replan failed. nb 15 loads the feasible plan as the
 `SUPPLY` version (engine `mrp_capacity_pass`) when it was built on the current unconstrained run. v1 limits: shortages are reported, not re-scheduled (no
 iteration back into nb 13); supplier limits are demo seed values.
 **Test it** by changing inputs only, in a scratch schema: raise demand, slip a PO, cut a supplier's capacity. PO messages
@@ -323,15 +331,14 @@ should flip to `EXPEDITE`, late purchases and shortages should appear, and order
 feasible, purchases in `supplier_allocations`), `production_schedule` (order), `issues` (exception; structured details such as
 weekly resource load or the PO line in `attrs_json`). Writers that share a table replace only their own slice (`pass`, issue types).
 There is no weekly load table: overloaded weeks are in the overload issues, and the full weekly load is printed by the
-notebook. Run order: `10_issues → 11_inventory_policy → 12_mrp → 13_production_schedule → 12_mrp (capacity_pass=true) →
-14_plan_store`, as job tasks with parameters.
+notebook. Run order: `10` → `11` → `12` → `13` → `14` → `15`, as job tasks with parameters.
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state (the system of record). There are no Delta
 copies of plan versions. Lifecycle: draft → simulated → recommended → approved → committed
 → monitored → superseded.
 
-**Plan store.** `notebooks/14_plan_store.ipynb` provisions (idempotently) a Lakebase Autoscaling project
+**Plan store.** `notebooks/15_plan_store.ipynb` provisions (idempotently) a Lakebase Autoscaling project
 (default `agentic-supply-chain`, branch `production`, 5-min auto-suspend) and creates Postgres schema `plan_store`:
 `scenario` (JSON `assumptions`, one `is_baseline`), `plan_version` (`plan_type` × scenario × engine `source_refresh_id`,
 JSON `summary`), `plan_line` (material × plant × week from the engine + planner `override_*` columns),
@@ -345,18 +352,18 @@ when a new run lands.
 validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`** (set by the caller, default
 `human`; before giving an agent access, derive it from the database login instead), supersedes the previous
 plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
-Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from the capacity
-pass when it is built on the current unconstrained run, else the unconstrained pass) and the latest
+Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from `14`
+when it is built on the current unconstrained run, else the unconstrained plan) and the latest
 `monitoring.production_schedule` (nb 13) as a `PRODUCTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail). Lakebase is the only copy of plan versions and lines: the
 database is not registered in Unity Catalog (that needs `CREATE CATALOG` on the metastore), so the app and the agent
-read it through Postgres; register it later to query it from SQL. Run after `12` and `13`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 11/12 into a new
+read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 11–14 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, register Lakebase in Unity Catalog.
 
 ### Step 9 — Agentic orchestration
 Deploy a Model Serving agent with **narrow governed tools** (read state, run a what-if, draft action, request approval).
-**What-if tool:** change one or two inputs (an event such as a supplier shutdown, or a higher service level), re-run `11`, `12` and
-`13` in a separate schema (`11` with its own `calibration_prefix`), and compare shortages, late orders and purchases with the
+**What-if tool:** change one or two inputs (an event such as a supplier shutdown, or a higher service level), re-run `11` to
+`14` in a separate schema (`11` with its own `calibration_prefix`), and compare shortages, late orders and purchases with the
 current plan. Trace with MLflow. Enforce the
 guardrails below.
 
@@ -408,8 +415,8 @@ Other twins may **consume** these values but must not redefine them.
 
 ## Adapting to a new business
 
-1. Set your source catalog/schema and table/column mapping in each notebook's Config cell.
+1. Set your catalogs and schemas in `src/supply_chain/settings.py`, and the source tables and columns in each notebook's Config cell.
 2. Keep the canonical twin output columns stable; change only how they are computed.
 3. Replace business logic at `# TODO — EXTEND for your business` markers (KPI formulas,
-   issue rules, planning policies, agent tools).
+   issue rules, planning policies, agent tools), in the notebook or its module, and run `tests/run_tests`.
 4. Use the CoffCoff fill-ins as a worked example.

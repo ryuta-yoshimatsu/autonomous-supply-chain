@@ -29,6 +29,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). Report security issues as described in
 | [psycopg](https://github.com/psycopg/psycopg) | Plan store | LGPL 3.0 |
 | [databricks-sdk](https://github.com/databricks/databricks-sdk-py) | Notebooks, app | Apache 2.0 |
 | [databricks-sql-connector](https://github.com/databricks/databricks-sql-python) | App | Apache 2.0 |
+| [pytest](https://github.com/pytest-dev/pytest) | Tests | MIT |
 | [pandas](https://github.com/pandas-dev/pandas) | Notebooks, app | BSD 3-Clause |
 | [streamlit](https://github.com/streamlit/streamlit) | App | Apache 2.0 |
 | [streamlit-agraph](https://github.com/ChrisDelClea/streamlit-agraph) | App | MIT |

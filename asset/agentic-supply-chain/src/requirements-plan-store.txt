@@ -1,0 +1,2 @@
+# Installed by the notebooks that use the plan store (Lakebase).
+psycopg[binary]>=3.1

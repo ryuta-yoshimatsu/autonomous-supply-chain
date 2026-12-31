@@ -13,7 +13,7 @@ filter and drill down into any series' metric time-series.
 
 - **Planner decisions:** the Issues page shows late production with two options. The planner's choice is saved in the plan store
   (Lakebase, `plan_store.planner_decision`) and used in the next replan. **Replan now** starts the job in
-  [`jobs/replan.json`](../../jobs/replan.json), which runs notebooks `13`, `12` (`capacity_pass=true`) and `14` (2 to 4 minutes, one
+  [`jobs/replan.json`](../../jobs/replan.json), which runs notebooks `13`, `14` and `15` (2 to 4 minutes, one
   run at a time). The new plans are recommendations that still need approval.
   The app writes with its **own service principal**, which can only read and add rows in that table and
   run that one job; the signed-in user's email is
@@ -64,7 +64,7 @@ user-auth scope:
 ```bash
 databricks apps update twin-explorer --json '{"name":"twin-explorer","user_api_scopes":["sql"],"resources":[{"name":"sql_warehouse","sql_warehouse":{"id":"<warehouse-id>","permission":"CAN_USE"}},{"name":"postgres","postgres":{"branch":"projects/<project>/branches/<branch>","database":"projects/<project>/branches/<branch>/databases/<database>","permission":"CAN_CONNECT_AND_CREATE"}},{"name":"replan_job","job":{"id":"<job-id>","permission":"CAN_MANAGE_RUN"}}]}'
 ```
-Then run notebook `14` with the widget `app_service_principal` set to the app's service principal client id, so it may read and add
+Then run notebook `15` with the widget `app_service_principal` set to the app's service principal client id, so it may read and add
 decisions.
 
 Because queries run on-behalf-of the user, each user needs their own UC access to the

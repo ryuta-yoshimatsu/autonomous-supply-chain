@@ -1,4 +1,4 @@
-"""Start and follow the replan job (notebooks 13, 12 with `capacity_pass=true`, 14).
+"""Start and follow the replan job (notebooks 13, 14 and 15).
 
 The app's service principal may only run and view this one job. The job runs as its owner and accepts one run at a time. The new
 plans are recommendations: approval stays with a person.

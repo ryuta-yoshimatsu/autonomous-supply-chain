@@ -1,0 +1,2 @@
+# Installed by the forecast and inventory policy notebooks. MMF is not on PyPI: a fixed commit, so that a run can be repeated.
+mmf_sa[local] @ git+https://github.com/databricks-industry-solutions/many-model-forecasting.git@6a1f80f
