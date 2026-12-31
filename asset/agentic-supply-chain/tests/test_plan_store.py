@@ -1,0 +1,132 @@
+"""Plan store tests on a real Lakebase database, in a schema of their own that is dropped at the end. Skipped if there is no project."""
+
+import os
+import uuid
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+from databricks.sdk.errors import NotFound  # noqa: E402
+
+from supply_chain.plan_store import PlanStore  # noqa: E402
+
+
+class Widgets:
+    def __init__(self, **values):
+        self.values = values
+
+    def widget(self, name, default, label):
+        return self.values.get(name) or default
+
+
+@pytest.fixture(scope="module")
+def database():
+    store = PlanStore(Widgets(pg_schema=f"plan_store_test_{uuid.uuid4().hex[:8]}", lakebase_branch=os.getenv("TEST_LAKEBASE_BRANCH")))
+    try:
+        store.connect().close()
+    except NotFound:
+        pytest.skip("no Lakebase project yet: run notebook 15 first")
+    try:
+        store.migrate()
+        store.migrate()                                 # must be safe to run again
+        yield store
+    finally:
+        with store.connect() as conn:
+            conn.execute(f"DROP SCHEMA IF EXISTS {store.schema} CASCADE")
+
+
+@pytest.fixture
+def store(database):
+    with database.connect() as conn:
+        for table in ("plan_transition_log", "plan_line", "issue_workflow", "plan_version", "scenario", "planner_decision"):
+            conn.execute(f"DELETE FROM {database.schema}.{table}")
+    return database
+
+
+def load(store, run_id):
+    line = dict(material="M1", plant="1000", material_text="Beans", material_type="ROH", order_type="BUY", week_index=1,
+                week_start="2026-01-05", gross_requirement=5, projected_on_hand=0, planned_receipt=5, planned_release=5,
+                planning_uom="KG", primary_supplier="S1", past_due=False)
+    with store.connect() as conn:
+        return store.load_version(conn, store.baseline(conn), "SUPPLY", "test", run_id, "Test", "2026-01-05", 1, {}, [line], "test")
+
+
+def move(store, version, *args):
+    with store.connect() as conn:
+        conn.execute(f"SELECT {store.schema}.transition_plan(%s{', %s' * len(args)})", (version, *args))
+
+
+def statuses(store):
+    with store.connect() as conn:
+        return dict(conn.execute(f"SELECT source_refresh_id, status FROM {store.schema}.plan_version").fetchall())
+
+
+# --- plan versions and approval ---
+def test_a_new_run_replaces_only_recommendations_nobody_approved(store):
+    move(store, load(store, "run1"), "approved", "planner", "human")
+    load(store, "run2")
+    load(store, "run3")
+    assert statuses(store) == {"run1": "approved", "run2": "superseded", "run3": "recommended"}
+
+
+def test_the_same_run_is_loaded_once(store):
+    assert load(store, "run1") == load(store, "run1")
+    with store.connect() as conn:
+        assert conn.execute(f"SELECT count(*) FROM {store.schema}.plan_line").fetchone()[0] == 1
+
+
+def test_an_agent_cannot_approve(store):
+    version = load(store, "run1")
+    with pytest.raises(psycopg.errors.RaiseException, match="requires a human"):
+        move(store, version, "approved", "agent", "agent")
+    assert statuses(store) == {"run1": "recommended"}
+    store.check_guardrail([version])
+
+
+def test_a_recommendation_cannot_be_committed_without_approval(store):
+    with pytest.raises(psycopg.errors.RaiseException, match="not allowed"):
+        move(store, load(store, "run1"), "committed", "planner", "human")
+
+
+def test_committing_replaces_the_plan_of_record(store):
+    for run_id in ("run1", "run2"):
+        version = load(store, run_id)
+        move(store, version, "approved", "planner", "human")
+        move(store, version, "committed", "planner", "human")
+    assert statuses(store) == {"run1": "superseded", "run2": "committed"}
+
+
+# --- issues and email alerts ---
+def test_each_issue_is_reported_once_and_again_when_it_comes_back(store):
+    store.sync_issues({"A": "Buyer", "B": "Buyer"})
+    assert store.unreported(["A"]) == {"A": "Buyer"}    # B is not in the list, for example because it is not severe
+    store.mark_reported(["A"])
+    store.sync_issues({"A": "Buyer", "B": "Buyer"})
+    assert store.unreported(["A", "B"]) == {"B": "Buyer"}
+    store.sync_issues({"B": "Buyer"})                   # A is solved
+    store.sync_issues({"A": "Buyer", "B": "Buyer"})     # and comes back
+    assert store.unreported(["A", "B"]) == {"A": "Buyer", "B": "Buyer"}
+
+
+def test_what_a_planner_set_on_an_issue_stays(store):
+    store.sync_issues({"A": "Buyer"})
+    with store.connect() as conn:
+        conn.execute(f"UPDATE {store.schema}.issue_workflow SET status = 'acknowledged', owner = 'Anna', updated_by = 'anna'")
+    store.sync_issues({"A": "Buyer"})
+    with store.connect() as conn:
+        assert conn.execute(f"SELECT status, owner FROM {store.schema}.issue_workflow").fetchall() == [("acknowledged", "Anna")]
+    assert store.unreported(["A"]) == {}                # already taken up: no email
+
+
+# --- planner decisions ---
+def test_the_latest_decision_counts_and_can_be_undone(store):
+    def decide(issue, option, week):
+        with store.connect() as conn:
+            conn.execute(f"""INSERT INTO {store.schema}.planner_decision (issue_id, option, label, material, plant, due_week_start, qty, decided_by)
+                             VALUES (%s, %s, 'x', 'M1', '1000', %s, 1, 'anna')""", (issue, option, week))
+    decide("A", "EXPEDITE", "2026-01-12")
+    decide("A", "DELAY", "2026-01-12")
+    decide("B", "DELAY", "2026-01-12")
+    decide("B", "RESET", "2026-01-12")
+    decide("C", "DELAY", "2025-12-29")                  # its week is over
+    assert [(d["option"], d["due_week_start"]) for d in store.planner_decisions("2026-01-05")] == [("DELAY", "2026-01-12")]

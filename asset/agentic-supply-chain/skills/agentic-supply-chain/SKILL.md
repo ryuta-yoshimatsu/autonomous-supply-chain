@@ -46,7 +46,8 @@ planning engines, agent) reads from the twins, not from raw source tables.
 - Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
   in the workspace. There is nothing to build or install.
 - **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup.
-- After changing a module, run `tests/run_tests`: small examples with known answers, no tables needed.
+- After changing a module, run `tests/run_tests`: small examples with known answers, no source tables needed. The plan store tests
+  use the Lakebase project, in a schema of their own that is dropped at the end.
 
 ## Build order
 

@@ -1,4 +1,6 @@
 import hashlib
+import sys
+import types
 
 import pandas as pd
 import pytest
@@ -21,6 +23,12 @@ def test_values_are_cast_and_missing_ones_become_null():
 def test_issue_ids_stay_the_same():             # planner notes hang on them
     assert issues.issue_id("STOCKOUT", "M1", "1000") == hashlib.sha256(b"STOCKOUT|M1|1000|").hexdigest()
     assert issues.issue_id("LOW_FILL", "M1", None, "10") == hashlib.sha256(b"LOW_FILL|M1||10").hexdigest()
+
+
+def test_alert_goes_to_the_role_even_if_a_person_took_over():
+    issue = {"owner": "Buyer", "issue_type": "PO_MISMATCH", "title": "t", "detail": "d", "recommended_action": None}
+    rows = issues.report_rows({"A": issue, "B": issue, "C": issue}, {"A": "Production Planner", "B": "Anna"})
+    assert [r[:2] for r in rows] == [("A", "Production Planner"), ("B", "Buyer")]
 
 
 def test_units():
@@ -74,6 +82,16 @@ def test_purchase_that_cannot_arrive_in_time_is_late():
 
 
 # --- inventory policy ---
+def test_backtest_totals_for_safety_stock(monkeypatch):
+    monkeypatch.setitem(sys.modules, "mmf_sa", types.SimpleNamespace(calibrate_intervals=None))
+    from supply_chain.safety_stock import _backtest_totals
+    rows = [("M1", "2026-01-05", [9, 1, 2], [9, 2, 2]), ("M1", "2026-01-05", [9, 3, 4], [9, 3, 6]),
+            ("M1", "2026-01-12", [9, 1, 2], [9, 2, 2])]             # the second window has only one of the two channels
+    backtest = pd.DataFrame(rows, columns=["item", "window", "forecast", "actual"])
+    [(item, _, forecast, actual, *_)] = _backtest_totals(backtest, {"M1": 2}, skip=1, forecast_run="r")
+    assert (item, forecast, actual) == ("M1", [4, 10], [5, 13])     # channels added up, first week skipped, running total
+
+
 def test_order_up_to_level():
     inventory = pd.DataFrame([dict(material="M1", plant="1000", material_text="Beans", material_group="G", uom="KG", on_hand_qty=10.0,
                                    days_of_cover_actual=None, days_of_cover_effective=1.0, is_low_cover=True, is_stockout=False,

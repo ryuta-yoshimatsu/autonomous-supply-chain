@@ -70,3 +70,13 @@ def replace(run, types, issues):
     (run.spark.createDataFrame(to_rows(records, SCHEMA), SCHEMA).write.mode("overwrite")
      .option("replaceWhere", f"issue_type IN ({', '.join(map(quoted, types))})").saveAsTable(f"{run.monitoring}.issues"))
     print("issues:", {t: sum(i["issue_type"] == t for i in issues) for t in types})
+
+
+REPORT_SCHEMA = "issue_id string, owner string, issue_type string, title string, detail string, recommended_action string"
+
+
+def report_rows(issues, owners):
+    """Rows for the email alerts. `issues`: id -> issue, `owners`: id -> owner in the plan store, for the issues to report. If a
+    planner assigned a person instead of a role, the default role gets the email, because there is one alert per role."""
+    return [(key, owner if owner in OWNERS else issues[key]["owner"], *(issues[key][c] for c in ("issue_type", "title", "detail", "recommended_action")))
+            for key, owner in owners.items()]

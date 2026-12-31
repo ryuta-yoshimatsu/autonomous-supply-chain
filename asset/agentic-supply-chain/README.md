@@ -91,7 +91,7 @@ asset/agentic-supply-chain/
     purchasing.py, late_production.py  used by 14
     plan_store.py, plan_store.sql      used by 13 and 15
   tests/
-    run_tests                          small examples for the planning code; run it after a change
+    run_tests                          small examples for the planning code and the plan store; run it after a change
   jobs/
     refresh.json                       nightly run of 02 to 15, forecast on Mondays
     replan.json                        job behind the app's "Replan now" button
