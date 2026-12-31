@@ -156,3 +156,10 @@ def node_drilldown(node_id: str, user_id: str, token: str | None) -> dict:
         if not df.empty:
             out[title] = df
     return out
+
+
+def plan_state(user_id: str, token: str | None) -> tuple:
+    """When the current schedule was made, and which planner decisions it contains."""
+    df = run_query(f"SELECT max(generated_at) AS made_at, array_join(collect_set(planner_decision_id), ',') AS ids "
+                   f"FROM {fq('production_schedule')}", user_id, token)
+    return pd.to_datetime(df["made_at"].iloc[0], utc=True), set(filter(None, (df["ids"].iloc[0] or "").split(",")))

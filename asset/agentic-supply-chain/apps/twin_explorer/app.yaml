@@ -8,3 +8,6 @@ env:
     value: "mickmickstableawscoff_catalog"
   - name: TWIN_SCHEMA
     value: "monitoring"
+  # Bind a Lakebase resource named "postgres" (the plan store); it also injects PGHOST, PGUSER and PGDATABASE.
+  - name: LAKEBASE_ENDPOINT
+    valueFrom: postgres

@@ -11,6 +11,7 @@ import streamlit as st
 
 import backend
 import network
+import store
 from twins import TWINS
 
 st.set_page_config(page_title="Digital Twin Explorer", page_icon="🔭", layout="wide")
@@ -190,6 +191,86 @@ def render_twin(twin_key: str, user_id: str, token):
     render_drilldown(twin_key, cfg, filtered, user_id, token)
 
 
+def render_options(options: list, choose=None, key: str = ""):
+    """The planner's options side by side, with the checks behind each one. `choose(option)` saves the choice."""
+    for i, (col, opt) in enumerate(zip(st.columns(len(options)), options), 1):
+        with col.container(border=True):
+            st.markdown(f"**{i}. {opt['label']}**")
+            st.markdown("Possible" if opt["possible"] else "**Not possible**")
+            if opt.get("effect"):
+                st.write(opt["effect"])
+            st.markdown("\n".join(f"- {'✅' if c['ok'] else '❌'} **{c['check']}:** {c['detail']}" for c in opt["checks"]))
+            if st.button("Choose this option", key=f"choose_{key}_{opt['option']}", type="primary",
+                         disabled=choose is None or not opt["possible"]):
+                choose(opt)
+
+
+def issue_data(row) -> dict:
+    """The structured part of an issue (`attrs_json`), empty if there is none."""
+    attrs = row.get("attrs_json")
+    return json.loads(attrs) if isinstance(attrs, str) and attrs else {}
+
+
+def render_decisions(ev, user_id: str, token):
+    """Late production: ask the planner, save the choice, and show what was decided. Shown above the list of issues."""
+    todo = [(row, data) for _, row in ev.iterrows() if (data := issue_data(row)).get("decision_needed")]
+    made, made_at, used = [], None, set()
+    ready = store.available() and "@" in user_id
+    if store.available():
+        try:
+            made = store.latest()
+            made_at, used = backend.plan_state(user_id, token)
+        except Exception as e:
+            ready = False
+            st.warning(f"Decisions cannot be read or saved right now: {type(e).__name__}: {e}")
+    waiting = [d for d in made if str(d["decision_id"]) not in used and pd.to_datetime(d["decided_at"], utc=True) > made_at]
+    applied = [d for d in made if str(d["decision_id"]) in used]
+    answered = {(d["issue_id"], str(d["due_week_start"])) for d in waiting}
+    todo = [(r, x) for r, x in todo if (r["issue_id"], x.get("due_week_start")) not in answered]
+
+    if msg := st.session_state.pop("decision_msg", None):
+        st.success(msg)
+    if todo:
+        st.subheader(f"Decisions needed ({len(todo)})")
+    for row, data in todo:
+        with st.expander(f"{row['title']} · {row['owner']}", expanded=len(todo) <= 3):
+            st.write(row["detail"])
+            note = st.text_input("Note (optional)", key=f"note_{row['issue_id']}", disabled=not ready)
+
+            def choose(opt, row=row, data=data, note=note):
+                _save(dict(issue_id=row["issue_id"], option=opt["option"], label=opt["label"], title=row["title"],
+                           material=data["material"], plant=data["plant"], due_week_start=data["due_week_start"],
+                           accepted_week_start=opt["week_start"], qty=data["qty"], moves=opt["moves"], note=note), user_id,
+                      f"Saved: {opt['label']}. The next run plans with it.")
+
+            render_options(data["options"], choose if ready else None, row["issue_id"])
+            st.caption("The next run updates the schedule, the material plan and the purchases. Nothing is sent to suppliers."
+                       if ready else "Choosing needs a signed-in user and the plan store connection.")
+    if waiting or applied:
+        st.subheader(f"Decisions made ({len(waiting) + len(applied)})")
+    for d in waiting + applied:
+        with st.container(border=True):
+            c1, c2 = st.columns([6, 1])
+            state = "Waiting for the next run" if d in waiting else "Used in the current plan"
+            c1.markdown(f"**{d['label']}** · {(d['title'] or d['material']).removeprefix('Decision needed: ')}")
+            c1.caption(f"{state} · {d['decided_by']}, {d['decided_at']:%Y-%m-%d %H:%M} UTC" + (f" · {d['note']}" if d["note"] else ""))
+            if c2.button("Undo", key=f"undo_{d['decision_id']}", disabled=not ready):
+                _save(dict(d, option="RESET", label="Undone", moves=[], note=None), user_id,
+                      "Undone. The next run asks again if the orders are still late.")
+    if todo or waiting or applied:
+        st.divider()
+
+
+def _save(decision: dict, user_id: str, message: str):
+    try:
+        store.save(decision, user_id)
+    except Exception as e:
+        st.error(f"Not saved: {type(e).__name__}: {e}")
+        return
+    st.session_state["decision_msg"] = message
+    st.rerun()
+
+
 def render_issues(user_id: str, token):
     st.header("🚨 Issues")
     st.caption(
@@ -211,6 +292,8 @@ def render_issues(user_id: str, token):
     c2.metric("High", int((ev["severity"] == "HIGH").sum()))
     c3.metric("Medium", int((ev["severity"] == "MEDIUM").sum()))
     c4.metric("Open", int((ev["status"] == "open").sum()))
+
+    render_decisions(ev, user_id, token)
 
     filtered = render_filters(ev, ["function", "severity", "status", "issue_type"])
 
@@ -239,10 +322,12 @@ def render_issues(user_id: str, token):
         st.success(f"Recommended action: {ra}")
     else:
         st.info("No recommended action — a detection from the twins; review the affected entity below.")
-    attrs = row.get("attrs_json")
-    if isinstance(attrs, str) and attrs:
+    data = issue_data(row)
+    if data:
+        if data.get("decision_needed"):
+            st.info("The options for this decision are at the top of this page.")
         with st.expander("Details (structured)"):
-            st.json(json.loads(attrs))
+            st.json(data)
 
     prefix = {"MATERIAL": "MATERIAL", "SUPPLIER": "SUPPLIER"}.get(row.get("entity_type"))
     if prefix and row.get("entity_id"):

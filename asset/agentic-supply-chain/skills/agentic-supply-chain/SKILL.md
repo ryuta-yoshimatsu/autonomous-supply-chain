@@ -269,7 +269,7 @@ pegging, lot-sizing policies.
 
 **Finite-capacity production schedule (heuristic v1).** `notebooks/13_production_schedule.ipynb` →
 `monitoring.production_schedule` (one row per order) +
-`CAPACITY_OVERLOAD` / `LATE_PRODUCTION` issues (deterministic `issue_id`, replaced each run; an overload issue carries that work centre's weekly load in `attrs_json`). Scope = the work centres
+`CAPACITY_OVERLOAD` issues (deterministic `issue_id`, replaced each run; each carries that work centre's weekly load in `attrs_json`). Scope = the work centres
 in widget `work_centres` (default `ROASTER,PACKING`). Each weekly MRP `planned_order_receipt` for a routed material is
 split into `ceil(qty / typical order size)` equal orders (typical size = median historical
 `productionorders.PlannedQuantity_PSMNG`); each order costs the routing's full `CapacityLoadMinutes` ×
@@ -279,7 +279,7 @@ split into `ceil(qty / typical order size)` equal orders (typical size = median 
 Capacity per week = `sched_working_days_per_week` × `EffectiveDailyCapacityMinutes` × `sched_max_utilisation` (all in
 `planning_config`). Heuristic, forward week by week: load orders due now or overdue (earliest due first); if any of the
 next `sched_max_pull_forward_weeks` weeks needs more than capacity, pull its orders forward (setup groups already
-running first); leftovers roll over and become late. Within a week, setup groups run in the minimum-changeover
+running first); leftovers roll over and become late (a planner decision, see the capacity pass). Within a week, setup groups run in the minimum-changeover
 permutation from the previous week's end state (`setupmatrix` minutes × `AZNOR`, line-wide; a missing pair costs the
 work centre's worst transition). Effective minutes map proportionally onto the Mon–Fri shift for start/finish
 timestamps. nb 14 loads the schedule as a `PRODUCTION` plan version. v1 limits: no factory-calendar holidays, roast → pack precedence only at week level, café stations not scheduled.
@@ -303,7 +303,15 @@ rounding, split across suppliers when one is full, else earlier, else late (`sho
 really needed. Only lines that need action become `PO_MISMATCH` issues (one per action, owner Buyer, details in
 `attrs_json`): `EXPEDITE` / `DEFER` (beyond `po_reschedule_tolerance_weeks`) / `CANCEL_REVIEW` on open lines and
 `RELEASE_NOW` / `LATE_SUPPLY` planned purchases; lines that are on time and routine `NEW_PO` purchases are not issues.
-`MATERIAL_SHORTAGE` issues too. Recommendations only — nothing is sent to suppliers. nb 14 loads the feasible pass as the
+`MATERIAL_SHORTAGE` issues too. Recommendations only — nothing is sent to suppliers.
+**Late production is a planner decision.** Each item with late orders gets a `LATE_PRODUCTION` issue with two options: make the
+orders earlier than the pull-forward limit allows (`EXPEDITE`), or accept the late date (`DELAY`). Each option is checked by
+planning again with that change: line time, component stock, supplier lead time and capacity, orders that must wait, finished
+stock. The engine does not choose. The planner chooses in the app, which adds a row to
+`plan_store.planner_decision` (Lakebase, append-only; `RESET` undoes). In the next run `13` applies the latest decision per item and
+due week and leaves all other orders in their week, `12` then plans purchases and PO messages on that schedule, and `14` stores
+the result as a new recommended plan. A decision is not applied, and is asked again, when more is late than was decided or the
+chosen week is full or past. `13` fails if the store cannot be reached: a decision must never be ignored silently. nb 14 loads the feasible pass as the
 `SUPPLY` version (engine `mrp_capacity_pass`) when it was built on the current unconstrained run. v1 limits: shortages are reported, not re-scheduled (no
 iteration back into nb 13); supplier limits are demo seed values.
 **Test it** by changing inputs only, in a scratch schema: raise demand, slip a PO, cut a supplier's capacity. PO messages
@@ -326,7 +334,8 @@ copies of plan versions. Lifecycle: draft → simulated → recommended → appr
 `scenario` (JSON `assumptions`, one `is_baseline`), `plan_version` (`plan_type` × scenario × engine `source_refresh_id`,
 JSON `summary`), `plan_line` (material × plant × week from the engine + planner `override_*` columns),
 `plan_status` / `allowed_transition` (the lifecycle as data, incl. `rejected` and `ROLLBACK`), append-only
-`plan_transition_log` (actor, `actor_type` human/agent/system, `agent_trace_id`), `issue_workflow` (mutable
+`planner_decision` (see late production in Step 7; the app's service principal gets `SELECT` and `INSERT` on this table only, through
+the widget `app_service_principal`), append-only `plan_transition_log` (actor, `actor_type` human/agent/system, `agent_trace_id`), `issue_workflow` (mutable
 status/owner/note per `issue_id`; new issues are added, issues no longer found are resolved, planner edits on current issues stay). The agent's tool-call log is
 added in Step 9 (not pre-created). Older never-approved `recommended` versions are moved to `superseded` by `system`
 when a new run lands.
