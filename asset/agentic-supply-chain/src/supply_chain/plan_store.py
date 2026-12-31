@@ -39,8 +39,8 @@ TRANSITIONS = [                                                       # from, to
     ("approved", "rejected", "REJECT", True),
     ("approved", "committed", "COMMIT", True),
     ("committed", "monitored", "MONITOR", False),
-    ("committed", "superseded", "SUPERSEDE", False),
-    ("monitored", "superseded", "SUPERSEDE", False),
+    ("committed", "superseded", "SUPERSEDE", True),                   # a new commit does this by itself
+    ("monitored", "superseded", "SUPERSEDE", True),
     ("superseded", "committed", "ROLLBACK", True),
 ]
 LINE_COLUMNS = ("material", "plant", "material_text", "material_type", "order_type", "week_index", "week_start", "gross_requirement",
@@ -97,10 +97,11 @@ class PlanStore:
                 time.sleep(3 * (attempt + 1))
 
     def migrate(self, app_service_principal=""):
-        """Create or update tables, lifecycle and approval function. The app may only read and add planner decisions; its
-        Lakebase resource has to exist first (it creates the role)."""
+        """Create or update tables, lifecycle and approval function. The person who creates them is the first approver. The app may
+        only read and add planner decisions; its Lakebase resource has to exist first (it creates the role)."""
         S = self.schema
         with self.connect() as conn:
+            first = conn.execute("SELECT to_regclass(%s) IS NULL", (f"{S}.approver",)).fetchone()[0]
             conn.execute((Path(__file__).parent / "plan_store.sql").read_text().replace("{schema}", S))
             with conn.cursor() as cur:
                 cur.executemany(f"""INSERT INTO {S}.plan_status VALUES (%s,%s,%s,%s)
@@ -109,6 +110,9 @@ class PlanStore:
                 cur.executemany(f"""INSERT INTO {S}.allowed_transition VALUES (%s,%s,%s,%s)
                                     ON CONFLICT (from_status, to_status) DO UPDATE SET action = EXCLUDED.action,
                                       requires_human = EXCLUDED.requires_human""", TRANSITIONS)
+            if first and "@" in self.user:                            # a person, not a service principal
+                conn.execute(f"INSERT INTO {S}.approver (db_user) VALUES (session_user)")
+            print("approvers:", [r[0] for r in conn.execute(f"SELECT db_user FROM {S}.approver ORDER BY 1")])
             if app_service_principal:
                 for q in ("GRANT USAGE ON SCHEMA {s} TO {r}", "GRANT SELECT, INSERT ON {s}.planner_decision TO {r}"):
                     conn.execute(sql.SQL(q).format(s=sql.Identifier(S), r=sql.Identifier(app_service_principal)))
@@ -143,6 +147,11 @@ class PlanStore:
             VALUES ('Baseline', 'Plans exactly as produced by the planning engines (no what-if changes).', true, %s)
             ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING scenario_id""", (self.user,)).fetchone()[0]
 
+    def _move(self, conn, version, status, comment):
+        """Status change by the pipeline itself, which may not approve anything."""
+        answer = conn.execute(f"SELECT {self.schema}.transition_plan(%s, %s, 'plan_store', 'system', %s)", (version, status, comment)).fetchone()[0]
+        assert answer == status, answer
+
     def load_version(self, conn, scenario_id, plan_type, engine, run_id, label, horizon_start, horizon_weeks, summary, lines, source):
         """Add one engine run as a recommended plan version. The same run is never added twice, and older recommendations that
         nobody approved become `superseded`. Approved and committed plans are not touched."""
@@ -164,33 +173,36 @@ class PlanStore:
             with conn.cursor() as cur:
                 cur.executemany(f"INSERT INTO {S}.plan_line (plan_version_id, {', '.join(LINE_COLUMNS)}) "
                                 f"VALUES (%s{', %s' * len(LINE_COLUMNS)})", [(version, *(ln[c] for c in LINE_COLUMNS)) for ln in lines])
-            conn.execute(f"SELECT {S}.transition_plan(%s, 'recommended', 'plan_store', 'system', %s)",
-                         (version, f"Loaded from {source} run {run_id}"))
+            self._move(conn, version, "recommended", f"Loaded from {source} run {run_id}")
             print(f"{plan_type}: loaded run {run_id} as plan_version {version} with {len(lines)} lines -> recommended")
         older = conn.execute(f"""SELECT plan_version_id FROM {S}.plan_version WHERE plan_type = %s AND scenario_id = %s
                                  AND status = 'recommended' AND plan_version_id <> %s""", (plan_type, scenario_id, version)).fetchall()
         for (old,) in older:
-            conn.execute(f"SELECT {S}.transition_plan(%s, 'superseded', 'plan_store', 'system', %s)",
-                         (old, f"superseded by newer engine recommendation {version}"))
+            self._move(conn, old, "superseded", f"superseded by newer engine recommendation {version}")
         if older:
             print(f"{plan_type}: superseded {len(older)} older unapproved recommendation(s)")
         return version
 
     def check_guardrail(self, versions):
-        """An agent must not be able to approve a plan. Tries it on a recommended version and always rolls back."""
+        """Nobody but a listed approver may approve a plan. Tries it on a recommended version and always rolls back."""
         S = self.schema
-        with self.connect() as conn:
-            status = dict(conn.execute(f"SELECT plan_version_id, status FROM {S}.plan_version WHERE plan_version_id = ANY(%s)",
-                                       (versions,)).fetchall())
-            version = next((v for v in versions if status[v] == "recommended"), versions[0])
-            try:
-                with conn.transaction(force_rollback=True):
-                    conn.execute(f"SELECT {S}.transition_plan(%s, 'approved', 'guardrail-test', 'agent')", (version,))
-                blocked = False
-            except psycopg.errors.RaiseException as e:
-                blocked = True
-                print("blocked as expected:", str(e).splitlines()[0])
-        assert blocked or status[version] != "recommended", "GUARDRAIL FAILED: an agent was able to approve a plan"
+        with self.connect() as conn, conn.transaction(force_rollback=True):
+            row = conn.execute(f"""SELECT plan_version_id FROM {S}.plan_version WHERE plan_version_id = ANY(%s) AND status = 'recommended'
+                                   LIMIT 1""", (versions,)).fetchone()
+            others = [r[0] for r in conn.execute(f"""SELECT rolname FROM pg_roles WHERE rolcanlogin AND NOT rolsuper AND rolname <> session_user
+                AND has_table_privilege(oid, '{S}.plan_version', 'UPDATE') AND rolname NOT IN (SELECT db_user FROM {S}.approver)""")]
+            if others:
+                print("WARNING: these logins are not approvers but can write to the plan tables directly:", others)
+            if row is None:
+                print("no recommended plan: nothing to try")
+                return
+            attempt = f"SELECT {S}.transition_plan(%s, 'approved', 'guardrail-test', %s)"
+            as_agent = conn.execute(attempt, (row[0], "agent")).fetchone()[0]
+            conn.execute(f"DELETE FROM {S}.approver")                 # now this login is not an approver, but says it is a person
+            as_unlisted = conn.execute(attempt, (row[0], "human")).fetchone()[0]
+            for answer in (as_agent, as_unlisted):
+                assert answer.startswith("refused"), f"GUARDRAIL FAILED: a plan was approved without an approver ({answer})"
+                print("blocked as expected:", answer)
 
     # --- issues ---
     def sync_issues(self, owners):

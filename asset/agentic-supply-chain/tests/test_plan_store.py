@@ -38,8 +38,10 @@ def database():
 @pytest.fixture
 def store(database):
     with database.connect() as conn:
-        for table in ("plan_transition_log", "plan_line", "issue_workflow", "plan_version", "scenario", "planner_decision"):
+        for table in ("plan_transition_log", "plan_line", "issue_workflow", "plan_version", "scenario", "planner_decision",
+                      "refused_transition", "approver"):
             conn.execute(f"DELETE FROM {database.schema}.{table}")
+        conn.execute(f"INSERT INTO {database.schema}.approver (db_user) VALUES (session_user)")
     return database
 
 
@@ -53,7 +55,7 @@ def load(store, run_id):
 
 def move(store, version, *args):
     with store.connect() as conn:
-        conn.execute(f"SELECT {store.schema}.transition_plan(%s{', %s' * len(args)})", (version, *args))
+        return conn.execute(f"SELECT {store.schema}.transition_plan(%s{', %s' * len(args)})", (version, *args)).fetchone()[0]
 
 
 def statuses(store):
@@ -75,12 +77,68 @@ def test_the_same_run_is_loaded_once(store):
         assert conn.execute(f"SELECT count(*) FROM {store.schema}.plan_line").fetchone()[0] == 1
 
 
+def remove_approvers(store):
+    with store.connect() as conn:
+        conn.execute(f"DELETE FROM {store.schema}.approver")
+
+
+def refusals(store):
+    with store.connect() as conn:
+        return conn.execute(f"""SELECT action, claimed_actor, claimed_type, db_user = session_user FROM {store.schema}.refused_transition
+                                ORDER BY refusal_id""").fetchall()
+
+
 def test_an_agent_cannot_approve(store):
     version = load(store, "run1")
-    with pytest.raises(psycopg.errors.RaiseException, match="requires a human"):
-        move(store, version, "approved", "agent", "agent")
+    assert move(store, version, "approved", "agent", "agent").startswith("refused")
     assert statuses(store) == {"run1": "recommended"}
+    assert refusals(store) == [("APPROVE", "agent", "agent", True)]
+
+
+@pytest.mark.parametrize("claim", ["human", None])
+def test_saying_human_is_not_enough(store, claim):
+    version = load(store, "run1")
+    remove_approvers(store)
+    assert move(store, version, "approved", "anna@company.com", claim).startswith("refused")
+    assert statuses(store) == {"run1": "recommended"}
+    assert refusals(store) == [("APPROVE", "anna@company.com", claim, True)]
+
+
+def test_an_approval_is_logged_under_the_real_login(store):
+    version = load(store, "run1")
+    assert move(store, version, "approved", "someone else") == "approved"
+    with store.connect() as conn:
+        assert conn.execute(f"""SELECT actor = session_user, actor_type, db_user = session_user FROM {store.schema}.plan_transition_log
+                                WHERE action = 'APPROVE'""").fetchall() == [(True, "human", True)]
+
+
+def test_an_agent_cannot_retire_the_plan_of_record(store):
+    version = load(store, "run1")
+    move(store, version, "approved", "planner")
+    move(store, version, "committed", "planner")
+    for claim in ("agent", "system"):
+        assert move(store, version, "superseded", "agent", claim).startswith("refused")
+    assert statuses(store) == {"run1": "committed"}
+
+
+def test_the_nightly_check_changes_nothing(store):
+    version = load(store, "run1")
     store.check_guardrail([version])
+    assert statuses(store) == {"run1": "recommended"} and refusals(store) == []
+    assert move(store, version, "approved", "planner") == "approved"        # still an approver
+
+
+def test_the_function_is_not_open_to_everyone(store):
+    with store.connect() as conn:
+        assert not conn.execute("SELECT has_function_privilege('public', %s, 'EXECUTE')",
+                                (f"{store.schema}.transition_plan(uuid, text, text, text, text, text)",)).fetchone()[0]
+
+
+def test_an_approver_who_was_removed_does_not_come_back(store):
+    remove_approvers(store)
+    store.migrate()                                     # runs every night
+    with store.connect() as conn:
+        assert conn.execute(f"SELECT count(*) FROM {store.schema}.approver").fetchone()[0] == 0
 
 
 def test_a_recommendation_cannot_be_committed_without_approval(store):

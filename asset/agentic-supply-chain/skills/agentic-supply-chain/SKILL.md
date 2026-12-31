@@ -359,13 +359,18 @@ status/owner/note per `issue_id`; new issues are added, issues no longer found a
 added in Step 9 (not pre-created). Older never-approved `recommended` versions are moved to `superseded` by `system`
 when a new run lands.
 **All status changes go through `plan_store.transition_plan(id, to_status, actor, actor_type, comment, trace)`**, which
-validates the move, **rejects APPROVE / COMMIT / REJECT / ROLLBACK unless `actor_type='human'`** (set by the caller, default
-`human`; before giving an agent access, derive it from the database login instead), supersedes the previous
-plan-of-record atomically, and logs the change; a partial unique index allows **one committed plan per `plan_type`**.
+validates the move, supersedes the previous plan-of-record atomically, and logs the change with the database login; a partial unique
+index allows **one committed plan per `plan_type`**.
+**Who may approve is decided by the database login, not by the caller.** APPROVE / COMMIT / REJECT / ROLLBACK, and retiring a committed plan,
+need a login in `plan_store.approver`. `actor_type` can only lower the caller's rights (a job run by an approver passes `system`).
+Refused attempts return `refused: ...` and are kept in `refused_transition`; the caller must commit, or the entry is lost.
+- Give the agent **its own service principal** with `SELECT` on the tables and `EXECUTE` on the function only. It must never use a person's
+  login, be the owner of the tables or be in `databricks_superuser`: those can write to the tables without the function.
+- An app that approves for its signed-in users calls the function with its own login, so it needs its own rule before it can approve.
 Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from `14`
 when it is built on the current unconstrained run, else the unconstrained plan) and the latest
 `monitoring.production_schedule` (nb 13) as a `PRODUCTION` version → `recommended` (keyed on the engine
-`refresh_id`, so re-runs add nothing), runs a guardrail check (agent approval must fail). Lakebase is the only copy of plan versions and lines: the
+`refresh_id`, so re-runs add nothing), runs a guardrail check (approval without an approver must fail). Lakebase is the only copy of plan versions and lines: the
 database is not registered in Unity Catalog (that needs `CREATE CATALOG` on the metastore), so the app and the agent
 read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: scenario re-run engine (apply `assumptions` → re-run 11–14 into a new
 version), plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, register Lakebase in Unity Catalog.

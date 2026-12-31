@@ -114,27 +114,61 @@ CREATE TABLE IF NOT EXISTS {schema}.planner_decision (
   decided_at      timestamptz NOT NULL DEFAULT now()
 );
 
+-- Who may approve, commit, reject or roll back a plan: database logins of people. Never add a login that an agent uses.
+CREATE TABLE IF NOT EXISTS {schema}.approver (
+  db_user   text PRIMARY KEY,
+  added_by  text NOT NULL DEFAULT session_user,
+  added_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS {schema}.refused_transition (
+  refusal_id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  plan_version_id  uuid NOT NULL,
+  action           text NOT NULL,
+  from_status      text NOT NULL,
+  to_status        text NOT NULL,
+  db_user          text NOT NULL DEFAULT session_user,
+  claimed_actor    text,
+  claimed_type     text,
+  comment          text,
+  agent_trace_id   text,
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE {schema}.plan_transition_log ADD COLUMN IF NOT EXISTS db_user text;   -- the login behind `actor`; empty in old rows
+ALTER TABLE {schema}.plan_transition_log ALTER COLUMN db_user SET DEFAULT session_user;
+
+-- Changes the status of a plan. Returns the new status, or 'refused: ...' if the step needs a person and the login is not an
+-- approver. A refusal is an answer and not an error, because an error would also undo its log entry: commit after the call.
+-- `p_actor_type` can only lower the caller's rights (an approver's login running a job says 'system'), never raise them.
+-- SECURITY DEFINER: callers need EXECUTE on this function and no write access to the tables.
 CREATE OR REPLACE FUNCTION {schema}.transition_plan(
     p_plan_version_id uuid, p_to_status text, p_actor text,
-    p_actor_type text DEFAULT 'human', p_comment text DEFAULT NULL, p_agent_trace_id text DEFAULT NULL)
-RETURNS text LANGUAGE plpgsql AS $fn$
+    p_actor_type text DEFAULT NULL, p_comment text DEFAULT NULL, p_agent_trace_id text DEFAULT NULL)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 DECLARE
-  v_from text; v_type text; v_action text; v_human boolean; r record;
+  v_from text; v_plan_type text; v_action text; v_needs_human boolean; r record;
+  v_claims_human boolean := coalesce(p_actor_type, 'human') = 'human';
+  v_human boolean := v_claims_human AND EXISTS (SELECT 1 FROM {schema}.approver WHERE db_user = session_user);
+  v_actor_type text := CASE WHEN v_human THEN 'human' WHEN v_claims_human THEN 'agent' ELSE p_actor_type END;
 BEGIN
-  SELECT status, plan_type INTO v_from, v_type
+  SELECT status, plan_type INTO v_from, v_plan_type
     FROM {schema}.plan_version WHERE plan_version_id = p_plan_version_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'plan_version % not found', p_plan_version_id; END IF;
 
-  SELECT action, requires_human INTO v_action, v_human
+  SELECT action, requires_human INTO v_action, v_needs_human
     FROM {schema}.allowed_transition WHERE from_status = v_from AND to_status = p_to_status;
   IF NOT FOUND THEN RAISE EXCEPTION 'transition % -> % is not allowed', v_from, p_to_status; END IF;
-  IF v_human AND p_actor_type <> 'human' THEN
-    RAISE EXCEPTION 'transition % -> % (%) requires a human approver, got %', v_from, p_to_status, v_action, p_actor_type;
+  IF v_needs_human AND NOT v_human THEN
+    INSERT INTO {schema}.refused_transition
+      (plan_version_id, action, from_status, to_status, claimed_actor, claimed_type, comment, agent_trace_id)
+    VALUES (p_plan_version_id, v_action, v_from, p_to_status, p_actor, p_actor_type, p_comment, p_agent_trace_id);
+    RETURN format('refused: %s needs a person who is on the approver list (login %s, acting as %s)', v_action, session_user, v_actor_type);
   END IF;
 
   IF p_to_status = 'committed' THEN
     FOR r IN SELECT plan_version_id, status FROM {schema}.plan_version
-              WHERE plan_type = v_type AND status IN ('committed','monitored')
+              WHERE plan_type = v_plan_type AND status IN ('committed','monitored')
                 AND plan_version_id <> p_plan_version_id FOR UPDATE LOOP
       UPDATE {schema}.plan_version SET status = 'superseded', updated_at = now()
        WHERE plan_version_id = r.plan_version_id;
@@ -148,7 +182,9 @@ BEGIN
    WHERE plan_version_id = p_plan_version_id;
   INSERT INTO {schema}.plan_transition_log
     (plan_version_id, action, from_status, to_status, actor, actor_type, comment, agent_trace_id)
-  VALUES (p_plan_version_id, v_action, v_from, p_to_status, p_actor, p_actor_type, p_comment, p_agent_trace_id);
+  VALUES (p_plan_version_id, v_action, v_from, p_to_status, CASE WHEN v_needs_human THEN session_user ELSE p_actor END,
+          v_actor_type, p_comment, p_agent_trace_id);
   RETURN p_to_status;
 END
 $fn$;
+REVOKE ALL ON FUNCTION {schema}.transition_plan(uuid, text, text, text, text, text) FROM PUBLIC;
