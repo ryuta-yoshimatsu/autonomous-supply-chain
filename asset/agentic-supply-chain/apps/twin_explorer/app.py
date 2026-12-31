@@ -234,7 +234,7 @@ def render_decisions(ev, user_id: str, token):
     if msg := st.session_state.pop("decision_msg", None):
         st.success(msg)
     if replan.available():
-        render_replan(changed, ready, user_id)
+        render_replan(changed, made_at, ready, user_id)
     if todo:
         st.subheader(f"Decisions needed ({len(todo)})")
     for row, data in todo:
@@ -267,7 +267,7 @@ def render_decisions(ev, user_id: str, token):
 
 
 @st.fragment(run_every=10)
-def render_replan(changed: bool, ready: bool, user_id: str):
+def render_replan(changed: bool, made_at, ready: bool, user_id: str):
     """The "Replan now" button and the progress of the replan. Refreshes itself every 10 seconds."""
     try:
         run = replan.last_run()
@@ -284,6 +284,8 @@ def render_replan(changed: bool, ready: bool, user_id: str):
                 f"{run['seconds'] // 60} min {run['seconds'] % 60} s · started by {run['by']}. This usually takes 2 to 4 minutes.")
         return
     failed = bool(run) and not run["ok"]
+    if failed and made_at is not None and made_at > pd.to_datetime(run["started"] + run["seconds"], unit="s", utc=True):
+        failed = False             # the nightly refresh has made a new schedule since then
     if failed:
         st.error(f"The last replan failed at step {run['step']}: {run['step_name']}. The plan may be only partly updated. Try again.")
     c1, c2 = st.columns([1, 5], vertical_alignment="center")

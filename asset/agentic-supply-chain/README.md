@@ -27,6 +27,21 @@ The notebooks are filled in for CoffCoff, a coffee roastery with SAP-style table
 
 **Every new run:** `02` to `15`, in the order of their numbers.
 
+## Run it every night
+
+[`jobs/refresh.json`](jobs/refresh.json) runs `02` to `15` every night at 05:00. The forecast (`03`) takes the longest, so it runs only on
+Mondays, when a new complete week of sales is in. Change the time, time zone and weekday in the file, then create the job:
+
+```bash
+sed -e "s#<notebooks_dir>#/Workspace/Users/<you>/<path>/notebooks#" -e "s#<your_email>#<you>#" jobs/refresh.json > /tmp/refresh.json
+databricks jobs create --json @/tmp/refresh.json
+```
+
+- The first run needs a forecast: run `03` by hand, or start the job with `forecast_weekday` set to today (1 = Monday, 7 = Sunday).
+- A failed step is tried once more. If it fails again, the job stops, sends an email, and the later steps keep their last results.
+- Planner decisions made during the day are used. New plans are recommendations; an approved plan is not changed.
+- The weekday is read in UTC, so keep the start time later than your offset from UTC.
+
 ## Folder layout
 
 ```text
@@ -64,6 +79,7 @@ asset/agentic-supply-chain/
   tests/
     run_tests                          small examples for the planning code; run it after a change
   jobs/
+    refresh.json                       nightly run of 02 to 15, forecast on Mondays
     replan.json                        job behind the app's "Replan now" button
   apps/
     twin_explorer/                     Streamlit app, with its own README
@@ -73,5 +89,5 @@ asset/agentic-supply-chain/
 
 - Source tables are only read. Results go to `monitoring`, the forecast models' own tables to
   `forecasting`, and plan approvals to Lakebase.
-- Running a notebook again gives the same result.
+- Running a notebook again gives the same result. Only a new forecast (`03`) can differ slightly: quantities by less than 1%, their upper and lower bounds by a few percent.
 - Supplier limits start as demo values. Replace them in `planning_config` before using a plan.

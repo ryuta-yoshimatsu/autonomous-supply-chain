@@ -331,7 +331,8 @@ should flip to `EXPEDITE`, late purchases and shortages should appear, and order
 feasible, purchases in `supplier_allocations`), `production_schedule` (order), `issues` (exception; structured details such as
 weekly resource load or the PO line in `attrs_json`). Writers that share a table replace only their own slice (`pass`, issue types).
 There is no weekly load table: overloaded weeks are in the overload issues, and the full weekly load is printed by the
-notebook. Run order: `10` → `11` → `12` → `13` → `14` → `15`, as job tasks with parameters.
+notebook. Run order: `10` → `11` → `12` → `13` → `14` → `15`. The job `jobs/refresh.json` runs `02` to `15` every night; a condition
+task skips the forecast on all days but Monday, and `04` runs either way (`run_if: NONE_FAILED`).
 
 ### Step 8 — Plan-of-record + scenario store
 Use Lakebase (Postgres) for mutable plan/scenario/approval/agent-workflow state (the system of record). There are no Delta
@@ -376,7 +377,7 @@ guardrails below.
 | Twin granularity | five separate twins | Business clarity, ownership, domain agent tools |
 | Relationship/network objects | views first, materialize later | Avoid premature complexity |
 | Issues | one shared `issues` | One list for people, agents and alerts |
-| Refresh | scheduled near-real-time (e.g. 30 min) | Check freshness before acting |
+| Refresh | one job every night (`jobs/refresh.json`), forecast only on Mondays | Plans are weekly; a new forecast needs a new complete week. Check freshness before acting |
 | Forecasting | MMF, statistical models on CPU | Best model per series, measured errors; no `ai_forecast`/AutoML |
 
 ## Twin ownership (avoid duplicating metrics)
