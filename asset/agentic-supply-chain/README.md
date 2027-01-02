@@ -117,7 +117,7 @@ asset/agentic-supply-chain/
     13_production_schedule             orders fitted to machine capacity
     14_purchase_plan                   purchases within supplier limits, options for late orders
     15_plan_store                      plan versions, approvals and audit log in Lakebase
-    17_genie_space                     creates or updates the Genie agent
+    17_genie_agent                     creates or updates the Genie agent
     18_email_alerts                    emails new issues to their owners after each nightly run
     19_what_if                         plans again with a change and compares, run when needed
   src/supply_chain/                    code shared by the notebooks

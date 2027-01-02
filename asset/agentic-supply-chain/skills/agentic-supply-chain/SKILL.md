@@ -145,7 +145,7 @@ server or use the CLI/SDK as the notebook does. KPIs are computed directly over 
 tables by the app and by Genie. (An earlier version also built one UC metric view per
 twin; nothing read them, so they were dropped. Add metric views back only when several consumers must
 share the same KPI definitions.)
-- **Genie agent** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
+- **Genie agent** "Supply Chain Digital Twins" — `notebooks/17_genie_agent.ipynb` (builds the
    `serialized_space`: `version: 2`, `data_sources.tables` [**sorted by identifier**],
    `instructions.text_instructions`; creates via `POST /api/2.0/genie/spaces`, or updates the
    one in `space_id`). Points at the 10 twin tables, `issues` and the plan tables, with tailored guidance (grain per twin,
