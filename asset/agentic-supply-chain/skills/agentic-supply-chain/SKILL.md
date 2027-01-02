@@ -86,7 +86,7 @@ It uses [Many Model Forecasting (MMF)](https://github.com/databricks-industry-so
 commit: `run_forecast` backtests and forecasts every series with several statistical models (seasonal naive, ETS, ARIMA,
 Croston, Prophet), `calibrate_intervals` corrects their weekly intervals, and each series takes the model with the lowest
 weighted interval score. **Do not** use `ai_forecast` or AutoML. Add or remove models in the `MODELS` dictionary.
-MMF's tables go to the `forecasting` schema (`demand_*`, rebuilt each run); `11` calibrates the safety stock on the same backtest.
+MMF's tables go to the `forecasting` schema (`demand_*`, rebuilt each run); `11` takes the safety stock from the same backtest.
 The accuracy of the chosen model is stored on the forecast rows (`ForecastModel`, `BacktestWMAPE` / `BacktestBias` /
 `BacktestMAE` / `BacktestPICoverage` / `BacktestPoints`); `04` reads them for the demand twin.
 
@@ -224,9 +224,10 @@ them as last steps of the refresh job. A replan does not report; its new issues 
 > inventory-policy defaults) live in one governed table, **`monitoring.planning_config`**, built by
 > `notebooks/02_planning_config.ipynb` (key–value with `scope_type`/`scope_value` overrides;
 > `MATERIAL` > `MATERIAL_GROUP` > `PLANT` > `GLOBAL`). Every notebook reads them with
-> `run.param(key, default)`; the default is only a safety net for a missing table or parameter. Data-derived params (lead time, demand stats) stay
+> `run.param(key, default)` (GLOBAL) or `run.param_by_item(key, items, default)` (most specific value per material × plant); the default is only
+> a safety net for a missing table or parameter. Data-derived params (lead time, demand stats) stay
 > in the twins and are **not** duplicated here. The planning engine reads its parameters
-> (`service_level`, `review_period_days`, MOQ, costs, ...) from the same table. The same table holds the
+> (`fill_rate_target`, `review_period_days`, MOQ, costs, ...) from the same table. The same table holds the
 > limits the source lacks: `SUPPLIER_MATERIAL` rows (`scope_value = supplier|material[|plant]`; weekly capacity, MOQ,
 > order multiple). Each run replaces only the `GLOBAL` rows; limit rows are never
 > overwritten, and demo rows (`updated_by = 'demo_seed'`) are inserted only when missing.
@@ -241,14 +242,17 @@ solver (e.g. OR-Tools), S&OP, full scenario management. Add them only when a bus
 (per material × plant) + its own `STOCKOUT` / `LOW_COVER` / `OVERSTOCK` issues (flags from the inventory twin,
 policy message as `recommended_action`): order up to `S* = μ_X + SS`, where `μ_X` is the point forecast summed over the
 protection interval `P = L + R` (`L = ⌈avg_lead_time_days/7⌉` weeks from the procurement twin, `R = review_period_days` from
-`planning_config`) and `SS` is the margin that covered the **total** demand over `P` weeks in the backtest.
+`planning_config`) and `SS` is the smallest stock that would have reached the item's **fill rate target** in the backtest.
 `11` builds running totals (week 1, weeks 1–2, ...) from the MMF backtest of the chosen models, added up over the channels, and
-passes them to `calibrate_intervals`; `SS` = upper bound − forecast at week `P`, at least 0. A one-sided service level `SL` is the
-upper end of the central `2·SL − 1` interval (95% → 90). Tables: `forecasting.safety_stock_*`.
+tries the stock on every past window (`safety_stock.py`). Items with fewer than 20 windows take the median of the others.
 
-> **Pitfalls.** (1) Calibrate the total, not each week: adding up weekly margins gives too much stock. (2) Keep
-> `coverage.pool_horizon = False`: MMF can mix horizon steps when there are few windows, which is wrong for totals. (3) Use the
-> public `calibrate_intervals`; MMF's inner functions change between versions.
+**Set the service target per product, as a fill rate** (share of the demanded quantity delivered from stock), in `planning_config`:
+`fill_rate_target` with `scope_type` MATERIAL, MATERIAL_GROUP, PLANT or GLOBAL. OTIF is measured, not planned: it also depends on
+picking and transport. Agree the targets with the business, and show what each one costs and how often something would be short.
+
+> **Pitfalls.** (1) Use totals, not weeks: adding up weekly margins gives too much stock. (2) A fill rate is not the chance of not running
+> out: 97% can still mean a small shortage in almost every second week. Show `backtest_windows_short` next to it. (3) With long lead
+> times the windows overlap, so there is little evidence. Check on held-out weeks and say so.
 
 **Scope = by demand independence** (reorder point is an independent-demand technique): it covers stocked
 items that have a **sales demand forecast**. Replenishment mode then follows sourcing — purchased sold
@@ -261,8 +265,7 @@ are tagged `MRP_DEPENDENT` and get **no** reorder point — their demand is nett
 the dependent portion. **Assumptions:** primary
 supplier = largest PO volume (single-source); lead time = mean recorded actual rounded up to whole weeks
 (min 1), lead-time variability ignored; position = on-hand + on-order, backorders excluded; `μ_X` from the
-sales forecast only. `# TODO — EXTEND`: lead-time variability,
-fill-rate targets, real-time feeds (`R→0`).
+sales forecast only. `# TODO — EXTEND`: lead-time variability, real-time feeds (`R→0`).
 
 **Material requirements (time-phased MRP, consistent with `11`).** `notebooks/12_material_requirements.ipynb` →
 `monitoring.mrp_plan` (weekly grain, `pass = 'unconstrained'`; it rewrites the whole table, so a feasible plan
@@ -404,7 +407,7 @@ server, `apps/agent_tools`: list what-ifs, start one, get its answer, recommend 
   confirmation; answer it only with the user's consent.
 
 **What-if tool.** `notebooks/19_what_if.ipynb` (job `jobs/what_if.json`) takes up to three changes as JSON: `supplier_shutdown`,
-`machine_down` (both with weeks) and `service_level`. It runs the planning notebooks themselves in a temporary schema, compares
+`machine_down` (both with weeks) and `service_level` (another fill rate target, for all products or one `item`: material group or number). It runs the planning notebooks themselves in a temporary schema, compares
 shortages, late orders, purchases and safety stock with the current plan, drops the schema, and keeps the answer in
 `monitoring.what_if_result` and the plan as `simulated` versions in the plan store. The current plan is never written. `13` and `14` take the changes through the widget `changes`, which is
 empty in normal runs; a service level also needs `11` and `12`.

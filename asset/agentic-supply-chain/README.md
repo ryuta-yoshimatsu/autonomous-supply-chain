@@ -19,9 +19,10 @@ How to build and adapt each step: [`SKILL.md`](skills/agentic-supply-chain/SKILL
 4. Set the names of your source tables and columns: in the **Config** cell of `03`–`08`, and in the queries of `05`–`07` and `09` and `13`.
 5. If you already have a demand forecast, you can skip `03` and point `04` at it with the `forecast_table` widget. The
    safety stock in `11` also needs that forecast's backtest, in the table format that `03` writes.
-6. Run `02` to `15` in order. Where your business works differently, change the code at the
+6. Set your fill rate targets at the end of `02`: how much of the demand you want to deliver from stock, per product group.
+7. Run `02` to `15` in order. Where your business works differently, change the code at the
    `# TODO — EXTEND for your business` markers.
-7. Run `17` once to create the Genie agent. To let it run what-ifs, see [Set up the agent](#set-up-the-agent).
+8. Run `17` once to create the Genie agent. To let it run what-ifs, see [Set up the agent](#set-up-the-agent).
 
 The notebooks are filled in for CoffCoff, a coffee roastery with SAP-style tables. Use them as a worked example.
 
@@ -64,7 +65,7 @@ shows how to add someone, and how to approve with SQL if you don't use the app.
 ## Ask what would happen
 
 `19` plans again with a change and compares the result with the current plan, which stays as it is. It knows three changes: a supplier
-that delivers nothing for some weeks, a machine that is down for some weeks, and another service level. Create its job once:
+that delivers nothing for some weeks, a machine that is down for some weeks, and another service level (fill rate target). Create its job once:
 
 ```bash
 sed -e "s#<notebooks_dir>#/Workspace/Users/<you>/<path>/notebooks#" jobs/what_if.json > /tmp/what_if.json
@@ -78,7 +79,7 @@ Then start it with **Run now with different parameters**, for example with this 
 ```
 
 The result is printed in the notebook and kept in `what_if_result`. The plan behind it is saved in the plan store as `simulated`.
-A run takes about 3 minutes, with a new service level about 6. The notebook lists all changes and their limits.
+A run takes about 3 minutes. The notebook lists all changes and their limits.
 
 ## Set up the agent
 

@@ -36,7 +36,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md). Report security issues as described in
 
 | Package | Used in | License |
 |---------|---------|---------|
-| [Many Model Forecasting (mmf_sa)](https://github.com/databricks-industry-solutions/many-model-forecasting) | Demand forecast, safety stock | Databricks License |
+| [Many Model Forecasting (mmf_sa)](https://github.com/databricks-industry-solutions/many-model-forecasting) | Demand forecast and its backtest | Databricks License |
 | [statsforecast](https://github.com/Nixtla/statsforecast) | Demand forecast (through MMF) | Apache 2.0 |
 | [prophet](https://github.com/facebook/prophet) | Demand forecast (through MMF) | MIT |
 | [sktime](https://github.com/sktime/sktime) | Demand forecast (through MMF) | BSD 3-Clause |

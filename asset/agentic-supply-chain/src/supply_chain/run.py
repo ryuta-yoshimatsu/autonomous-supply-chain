@@ -45,6 +45,14 @@ def quoted(text):
     return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def most_specific(values, items, default):
+    """(scope type, scope value, value) rows -> (material, plant): value. A later row replaces an earlier one of the same scope."""
+    known = {(scope, None if scope == "GLOBAL" else name): value for scope, name, value in values if value is not None}
+    return {(r.material, r.plant): next((known[s] for s in (("MATERIAL", r.material), ("MATERIAL_GROUP", r.material_group),
+                                                          ("PLANT", r.plant), ("GLOBAL", None)) if s in known), default)
+            for r in items.itertuples()}
+
+
 class Run:
     """run = Run(spark, dbutils). Widgets are created when they are first used, with the defaults of `settings.py`."""
 
@@ -77,6 +85,13 @@ class Run:
             return {}
         rows = self.table("planning_config").where("scope_type = 'GLOBAL'").orderBy("updated_at").collect()
         return {r["param_key"]: r["value_double"] if r["value_double"] is not None else r["value_string"] for r in rows}
+
+    def param_by_item(self, key, items, default):
+        """(material, plant) -> value of `planning_config`, the most specific one. `items` has material, plant and material_group."""
+        rows = []
+        if self.spark.catalog.tableExists(f"{self.monitoring}.planning_config"):
+            rows = self.table("planning_config").where(F.col("param_key") == key).orderBy("updated_at").collect()
+        return most_specific(((r["scope_type"], r["scope_value"], r["value_double"]) for r in rows), items, default)
 
     def param(self, key, default):
         """GLOBAL value of `planning_config`, or `default` when the table or the parameter is missing."""

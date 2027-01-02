@@ -1,46 +1,84 @@
-"""Safety stock from Many Model Forecasting: how far demand was above the forecast, summed over several weeks.
+"""Safety stock for a fill rate target: the smallest stock that would have delivered the target share of demand in the backtest.
 
-The backtest of the chosen models is turned into running totals (week 1, weeks 1-2, ...) and calibrated with
-`calibrate_intervals`. Two settings matter:
-- method `conformal`: the models' own intervals are for single weeks, so only the errors of the totals are used;
-- `pool_horizon = False`: mixing the weeks of a series would be wrong here, a 13-week total has a much larger error.
+The backtest of the chosen models says how far demand was above the forecast, summed over the weeks a delivery takes plus the time
+until the next review. No distribution is assumed. Fill rate = share of the demanded quantity that is delivered from stock.
 """
+
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
-from mmf_sa import calibrate_intervals
 from pyspark.sql import functions as F
 
+MIN_WINDOWS = 20                      # with fewer backtest windows an item uses the median of the others
 
-def _chosen_forecast(run, table):
-    plan = run.spark.table(table).where("IsCurrentVersion").select(
+
+@dataclass
+class Backtest:
+    """Running totals (week 1, weeks 1-2, ...) per item ("material|plant"): item -> (forecast, actual), windows x weeks."""
+    totals: dict = field(default_factory=dict)
+
+    def windows(self, item):
+        return len(self.totals[item][0]) if item in self.totals else 0
+
+    def horizon(self):
+        return min((f.shape[1] for f, _ in self.totals.values()), default=0)
+
+    def _shortage(self, item, weeks, review, stock):
+        """Demand of the last `review` weeks that could not be delivered, per window. What was short before counts for earlier weeks."""
+        forecast, actual = self.totals[item]
+        available = forecast[:, weeks - 1] + stock
+        before = actual[:, weeks - review - 1] if weeks > review else 0.0
+        return np.maximum(0.0, actual[:, weeks - 1] - available) - np.maximum(0.0, before - available), actual[:, weeks - 1] - before
+
+    def fill_rate(self, item, weeks, review, stock):
+        short, demand = self._shortage(item, weeks, review, stock)
+        return 1.0 - short.sum() / demand.sum() if demand.sum() > 0 else 1.0
+
+    def windows_short(self, item, weeks, stock):
+        """In how many windows the stock would not have been enough."""
+        forecast, actual = self.totals[item]
+        return int((actual[:, weeks - 1] - forecast[:, weeks - 1] - stock > 1e-6).sum())
+
+    def _own(self, item, weeks, review, target):
+        if self.fill_rate(item, weeks, review, 0.0) >= target:
+            return 0.0
+        forecast, actual = self.totals[item]
+        low, high = 0.0, float((actual[:, weeks - 1] - forecast[:, weeks - 1]).max())     # with `high` nothing is ever short
+        for _ in range(60):
+            middle = (low + high) / 2
+            low, high = (low, middle) if self.fill_rate(item, weeks, review, middle) >= target else (middle, high)
+        return high
+
+    def needed(self, item, weeks, review, target, expected):
+        """(safety stock, from the item's own backtest?). Without enough windows: the median share of demand that the others need."""
+        assert 0.5 < target < 1, f"{item}: the fill rate target must be between 0.5 and 1, got {target}"
+        assert weeks <= self.horizon(), f"{item}: {weeks} weeks to cover, longer than the backtest ({self.horizon()} weeks)"
+        if self.windows(item) >= MIN_WINDOWS:
+            return self._own(item, weeks, review, target), True
+        others = [self._own(i, weeks, review, target) / f[:, weeks - 1].mean() for i, (f, _) in self.totals.items()
+                  if len(f) >= MIN_WINDOWS and f[:, weeks - 1].mean() > 0]
+        assert others, f"{item}: no item has {MIN_WINDOWS} backtest windows, so there is nothing to base a safety stock on"
+        return float(np.median(others)) * expected, False
+
+
+def running_totals(backtest, channels_per_item, skip=0):
+    """Add up the channels of an item per window (only windows that all its channels have), then the weeks."""
+    found = {}
+    for (item, _), g in backtest.groupby(["item", "window"]):
+        if len(g) == channels_per_item[item]:
+            pair = [np.cumsum(np.sum(np.stack(g[c].tolist()), axis=0)[skip:]) for c in ("forecast", "actual")]
+            found.setdefault(item, []).append(pair)
+    return Backtest({item: tuple(np.stack(x) for x in zip(*pairs)) for item, pairs in found.items()})
+
+
+def load(run, forecast_table):
+    """The backtest of the models that notebook 03 chose for the current forecast."""
+    plan = run.spark.table(forecast_table).where("IsCurrentVersion").select(
         F.concat_ws("|", "MaterialNumber_MATNR", "Plant_WERKS").alias("item"), F.col("DistributionChannel_VTWEG").alias("channel"),
         F.col("ForecastModel").alias("model"), "JobRunId", F.col("PeriodStart").cast("timestamp").alias("week"),
-        F.col("ForecastOrigin").cast("timestamp").alias("origin"), F.col("ForecastQuantity").cast("double").alias("qty")).toPandas()
+        F.col("ForecastOrigin").cast("timestamp").alias("origin")).toPandas()
     plan["unique_id"] = plan["item"] + "|" + plan["channel"]
-    return plan
-
-
-def _backtest_totals(backtest, channels_per_item, skip, forecast_run):
-    """Add up the channels of an item per window (only windows that all its channels have), then the weeks."""
-    totals = []
-    for (item, window), g in backtest.groupby(["item", "window"]):
-        if len(g) == channels_per_item[item]:
-            forecast, actual = (np.cumsum(np.sum(np.stack(g[c].tolist()), axis=0)[skip:]) for c in ("forecast", "actual"))
-            totals.append((item, pd.Timestamp(window).to_pydatetime(), forecast.tolist(), actual.tolist(), "chosen", forecast_run))
-    return totals
-
-
-def margins(run, forecast_table, prefix, service_level):
-    """Safety margin per item ("material|plant") for the total demand of 1, 2, 3, ... weeks.
-
-    Returns (item -> margins, item -> number of backtest windows). An item without its own backtest gets the median margin of
-    the others and is missing in the second dictionary. Writes the calibration tables `<forecast schema>.<prefix>_*`."""
-    assert 0.5 < service_level < 1, f"service_level must be between 0.5 and 1, got {service_level}"
-    level = round((2 * service_level - 1) * 100, 4)                  # one-sided 95% = upper end of the central 90% interval
-    out = f"{run.forecasting}.{prefix}"
-
-    plan = _chosen_forecast(run, forecast_table)
     forecast_run = plan["JobRunId"].iloc[0]
     skip = int((plan["week"].min() - plan["origin"].max()).days // 7) - 1    # a running week that is not published
     series = plan.drop_duplicates("unique_id")[["unique_id", "model", "item"]]
@@ -48,35 +86,6 @@ def margins(run, forecast_table, prefix, service_level):
                 .select("unique_id", "model", F.col("backtest_window_start_date").alias("window"), "forecast", "actual").toPandas()
                 .merge(series, on=["unique_id", "model"]))
     assert len(backtest), f"no backtest for the current forecast (run {forecast_run}) in {run.forecasting}: run notebook 03 first"
-
-    totals = _backtest_totals(backtest, series.groupby("item").size(), skip, forecast_run)
-    weekly = plan.groupby(["item", "week"], as_index=False)["qty"].sum().sort_values("week")
-    ahead = [(item, [d.to_pydatetime() for d in g["week"]], g["qty"].cumsum().tolist(), "chosen", forecast_run)
-             for item, g in weekly.groupby("item")]
-
-    for t in ("evaluation_output", "scoring_output", "evaluation_output_calibration", "evaluation_output_interval_metrics",
-              "scoring_output_intervals"):
-        run.spark.sql(f"DROP TABLE IF EXISTS {out}_{t}")
-    for name, rows, columns in (
-            ("evaluation_output", totals, "backtest_window_start_date timestamp, forecast array<double>, actual array<double>"),
-            ("scoring_output", ahead, "ds array<timestamp>, y array<double>")):
-        (run.spark.createDataFrame(rows, f"unique_id string, {columns}, model string, run_id string")
-         .withColumn("run_date", F.current_timestamp()).write.saveAsTable(f"{out}_{name}"))
-    # Weekly history per item: gives each item its scale, so that errors of large and small items are comparable.
-    (run.spark.table(f"{run.forecasting}.demand_train").withColumn("unique_id", F.regexp_extract("unique_id", r"^(.*)\|[^|]*$", 1))
-     .groupBy("unique_id", "ds").agg(F.sum("y").alias("y"))
-     .write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{out}_train"))
-
-    result = calibrate_intervals(
-        run.spark, train_data=f"{out}_train", evaluation_output=f"{out}_evaluation_output", scoring_output=f"{out}_scoring_output",
-        output_prefix=out, freq="W",
-        settings={"levels": [level], "method": "conformal", "output_format": "lo_hi", "coverage": {"pool_horizon": False}})
-    assert "error" not in result["models"]["chosen"], result["models"]["chosen"]["error"]
-
-    upper = f"y_hi_{level:g}".replace(".", "_")
-    margin = {r["unique_id"]: [max(0.0, hi - y) for hi, y in zip(r[upper], r["y"])]
-              for r in run.spark.table(f"{out}_scoring_output_intervals").collect()}
-    windows = {r["unique_id"]: int(r["n"]) for r in run.spark.table(f"{out}_evaluation_output_calibration")
-               .groupBy("unique_id").agg(F.max("n_windows").alias("n")).collect()}
-    print(f"{len(margin)} items calibrated at {service_level:.0%} on {max(windows.values())} backtest windows; weeks skipped: {skip}")
-    return margin, windows
+    found = running_totals(backtest, series.groupby("item").size(), skip)
+    print(f"{len(found.totals)} items, up to {max(map(found.windows, found.totals))} backtest windows; weeks skipped: {skip}")
+    return found

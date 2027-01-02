@@ -60,7 +60,9 @@ class Change(BaseModel):
     work_centre: str = Field("", description="machine_down: work centre, for example ROASTER (production_schedule.work_centre)")
     from_week: int = Field(0, description="supplier_shutdown and machine_down: first week, as mrp_plan.week_index (1 = first planned week)")
     to_week: int = Field(0, description="supplier_shutdown and machine_down: last week, same as from_week for a single week")
-    value: float = Field(0, description="service_level: between 0.5 and 1, for example 0.98")
+    value: float = Field(0, description="service_level: the new fill rate target (share of demand delivered from stock), between 0.5 and 1, for example 0.98")
+    item: str = Field("", description="service_level, optional: material group or material number (inventory_policy.material_group, .material). "
+                                      "Empty: all products")
 
     def fields(self):
         names = {"supplier_shutdown": ("supplier", "from_week", "to_week"), "machine_down": ("work_centre", "from_week", "to_week"),
@@ -68,6 +70,8 @@ class Change(BaseModel):
         missing = [n for n in names if not getattr(self, n)]
         if missing:
             raise ValueError(f"{self.type} needs {', '.join(missing)}")
+        if self.item and self.type == "service_level":
+            names += ("item",)
         return {"type": self.type, **{n: getattr(self, n) for n in names}}
 
 
@@ -87,7 +91,7 @@ def recent_what_ifs() -> list[dict]:
 @tool(CHANGES_SOMETHING)
 def start_what_if(question: str, changes: list[Change]) -> dict:
     """Start a what-if: plans again with one to three changes and compares the result with the current plan, which stays as it is. Returns an id at once;
-    the run takes about 3 minutes, with a service_level change about 6. Get the result with the tool that returns the answer of a what-if. `question` is the user's
+    the run takes about 3 minutes. Get the result with the tool that returns the answer of a what-if. `question` is the user's
     question in one sentence."""
     if not 1 <= len(changes) <= 3:
         raise ValueError("give one to three changes")

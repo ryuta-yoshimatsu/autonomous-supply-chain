@@ -1,15 +1,14 @@
 import hashlib
 import json
-import sys
-import types
 
+import numpy as np
 import pandas as pd
 import pytest
 from example import BAG, BEANS, WEEKS, order, planning_data, setup_matrix, supplier, work_centre
 
-from supply_chain import inventory_policy, issues, mrp, plan_versions, purchasing, scheduling, what_if
+from supply_chain import inventory_policy, issues, mrp, plan_versions, purchasing, safety_stock, scheduling, what_if
 from supply_chain.late_production import LateProduction
-from supply_chain.run import num, schema_of, to_rows
+from supply_chain.run import most_specific, num, schema_of, to_rows
 from supply_chain.scheduling import Scheduler
 
 
@@ -83,14 +82,51 @@ def test_purchase_that_cannot_arrive_in_time_is_late():
 
 
 # --- inventory policy ---
-def test_backtest_totals_for_safety_stock(monkeypatch):
-    monkeypatch.setitem(sys.modules, "mmf_sa", types.SimpleNamespace(calibrate_intervals=None))
-    from supply_chain.safety_stock import _backtest_totals
+def test_backtest_totals_for_safety_stock():
     rows = [("M1", "2026-01-05", [9, 1, 2], [9, 2, 2]), ("M1", "2026-01-05", [9, 3, 4], [9, 3, 6]),
             ("M1", "2026-01-12", [9, 1, 2], [9, 2, 2])]             # the second window has only one of the two channels
     backtest = pd.DataFrame(rows, columns=["item", "window", "forecast", "actual"])
-    [(item, _, forecast, actual, *_)] = _backtest_totals(backtest, {"M1": 2}, skip=1, forecast_run="r")
-    assert (item, forecast, actual) == ("M1", [4, 10], [5, 13])     # channels added up, first week skipped, running total
+    forecast, actual = safety_stock.running_totals(backtest, {"M1": 2}, skip=1).totals["M1"]
+    assert (forecast.tolist(), actual.tolist()) == ([[4, 10]], [[5, 13]])     # channels added up, first week skipped, running total
+
+
+def past(errors, weeks=3):
+    """A backtest with a forecast of 100 per week; the errors fall into the last week."""
+    forecast = np.tile(np.arange(1, weeks + 1) * 100.0, (len(errors), 1))
+    actual = forecast.copy()
+    actual[:, -1] += errors
+    return forecast, actual
+
+
+def test_fill_rate_is_a_share_of_the_quantity():
+    backtest = safety_stock.Backtest({"M1": past([0.0] * 18 + [50.0, 150.0])})                  # 200 too much on 2,200 demanded
+    assert backtest.fill_rate("M1", 3, 1, 0.0) == pytest.approx(1 - 200 / 2200)
+    assert backtest.fill_rate("M1", 3, 1, 50.0) == pytest.approx(1 - 100 / 2200)
+    assert [backtest.windows_short("M1", 3, s) for s in (0.0, 50.0, 150.0)] == [2, 1, 0]
+
+
+def test_what_was_short_before_is_not_counted_twice():
+    forecast, actual = past([0.0] * 20)
+    backtest = safety_stock.Backtest({"M1": (forecast - 150.0, actual)})                       # short by 150 after 3 weeks, by 50 after 2
+    assert backtest.fill_rate("M1", 3, 1, 0.0) == pytest.approx(0.0)                            # nothing left for the third week
+    assert backtest.fill_rate("M1", 3, 2, 0.0) == pytest.approx(1 - 150 / 200)
+
+
+def test_safety_stock_is_the_smallest_that_reaches_the_target():
+    backtest = safety_stock.Backtest({"M1": past([0.0] * 18 + [50.0, 150.0]), "NEW": past([500.0])})
+    stock, own = backtest.needed("M1", 3, 1, 0.97, expected=300.0)
+    assert own and stock == pytest.approx(84) and backtest.fill_rate("M1", 3, 1, stock) == pytest.approx(0.97)    # 66 of 2,200 short
+    assert backtest.needed("M1", 3, 1, 0.90, 300.0) == (0.0, True)                              # the forecast alone is good enough
+    assert backtest.needed("NEW", 3, 1, 0.97, 600.0) == (pytest.approx(168), False)             # 28% of demand, like the others
+    with pytest.raises(AssertionError, match="longer than the backtest"):
+        backtest.needed("M1", 4, 1, 0.97, 300.0)
+
+
+def test_most_specific_value_wins():
+    items = pd.DataFrame([dict(material=m, plant="1000", material_group=g) for m, g in (("M1", "COFFEE"), ("M2", "COFFEE"), ("M3", "CAKE"))])
+    values = [("GLOBAL", None, 0.9), ("PLANT", "2000", 0.5), ("MATERIAL_GROUP", "COFFEE", 0.98), ("MATERIAL_GROUP", "COFFEE", 0.99), ("MATERIAL", "M2", 0.95)]
+    assert list(most_specific(values, items, 0.8).values()) == [0.99, 0.95, 0.9]
+    assert set(most_specific([], items, 0.8).values()) == {0.8}
 
 
 def test_order_up_to_level():
@@ -101,10 +137,10 @@ def test_order_up_to_level():
                                          avg_lead_time_days=8.0)])
     production = pd.DataFrame(columns=["material", "plant", "avg_actual_lead_time_hours", "open_production_qty"])
     forecast = pd.DataFrame([dict(material="M1", plant="1000", period_start=w, forecast_qty=100.0) for w in WEEKS])
-    (row,) = inventory_policy.build(inventory, purchasing_twin, production, forecast, {"M1|1000": [10.0, 20.0, 30.0]}, {"M1|1000": 52},
-                                    service_level=0.95, review_weeks=1, moq=0.0, multiple=1.0)
+    (row,) = inventory_policy.build(inventory, purchasing_twin, production, forecast, safety_stock.Backtest({"M1|1000": past([30.0] * 20)}),
+                                    targets={("M1", "1000"): 0.999999}, review_weeks=1, moq=0.0, multiple=1.0)
     assert row["protection_weeks"] == 3                                                       # 2 weeks lead time + 1 review
-    assert row["order_up_to_level"] == 330 and row["suggested_order_qty"] == 300              # 330 - 10 - 20
+    assert row["order_up_to_level"] == pytest.approx(330, abs=0.01) and round(row["suggested_order_qty"]) == 300              # 330 - 10 - 20
     (issue,) = inventory_policy.issues(inventory, [row])
     assert issue["issue_type"] == "LOW_COVER" and "PO of 300 KG to Farm" in issue["recommended_action"]
 
@@ -232,13 +268,23 @@ def test_late_orders_are_not_offered_a_week_when_the_machine_is_down():
     ('{"type": "service_level", "value": 0.9}', "must be a list"),
     ('[{"type": "service_level", "value": 98}]', "between 0.5 and 1"),
     ('[{"type": "service_level", "value": 0.9}, {"type": "service_level", "value": 0.8}]', "only one"),
+    ('[{"type": "service_level", "value": 0.9, "item": "TEA"}]', "unknown item"),
     ('[{"type": "machine_down", "work_centre": "PACK", "from_week": 3, "to_week": 2}]', "weeks must be"),
     ('[{"type": "machine_down", "work_centre": "PACK", "from_week": 1, "to_week": 7}]', "from 1 to 6"),
     ('[{"type": "machine_down", "work_centre": "OVEN", "from_week": 1, "to_week": 1}]', "Known: PACK"),
     ('[{"type": "supplier_shutdown", "supplier": "FARM", "from_week": 1}]', "exactly these fields")])
 def test_wrong_changes_are_refused(text, message):
     with pytest.raises(ValueError, match=message):
-        what_if.parse(text, 6, {"FARM"}, {"PACK"})
+        what_if.parse(text, 6, {"FARM"}, {"PACK"}, {"COFFEE", "M1"})
+
+
+def test_new_targets_for_all_a_group_or_one_material():
+    changes = what_if.parse('[{"type": "service_level", "value": 0.9, "item": "M1"}, {"type": "service_level", "value": 0.8},'
+                            ' {"type": "service_level", "value": 0.85, "item": "COFFEE"}]', 6, items={"COFFEE", "M1"})
+    groups = {"M1": "COFFEE", "M2": "COFFEE", "M3": "CAKE"}
+    targets = {(m, "1000"): 0.99 for m in groups}
+    assert list(what_if.new_targets(changes, targets, groups).values()) == [0.9, 0.85, 0.8]
+    assert what_if.new_targets([], targets, groups) == targets
 
 
 def test_a_supplier_without_deliveries_is_reported():

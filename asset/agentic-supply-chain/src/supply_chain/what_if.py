@@ -3,7 +3,8 @@
 Changes are a list of dictionaries, weeks are the numbers of the current plan (1 = first planned week):
 - {"type": "supplier_shutdown", "supplier": "V001", "from_week": 2, "to_week": 4}    nothing is delivered in these weeks
 - {"type": "machine_down", "work_centre": "ROASTER", "from_week": 3, "to_week": 3}   nothing can run in these weeks
-- {"type": "service_level", "value": 0.98}                                           other safety stock for all products
+- {"type": "service_level", "value": 0.98}                                           another fill rate target for all products
+- {"type": "service_level", "value": 0.98, "item": "BAKERY_CAKE"}                    the same for one material group or material number
 """
 
 import json
@@ -12,6 +13,7 @@ from .mrp import convert
 
 FIELDS = {"supplier_shutdown": {"supplier", "from_week", "to_week"}, "machine_down": {"work_centre", "from_week", "to_week"},
           "service_level": {"value"}}
+OPTIONAL = {"service_level": {"item"}}
 MAX_CHANGES = 3                                                       # more than that is hard to explain
 
 
@@ -19,8 +21,9 @@ def _weeks(change):
     return range(change["from_week"], change["to_week"] + 1)
 
 
-def parse(text, horizon, suppliers=None, work_centres=None):
-    """Read and check the changes. `suppliers` and `work_centres` are the known ids; without them they are not checked."""
+def parse(text, horizon, suppliers=None, work_centres=None, items=None):
+    """Read and check the changes. `suppliers`, `work_centres` and `items` (material numbers and groups) are the known ids; without
+    them they are not checked."""
     changes = json.loads(text or "[]")
     if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
         raise ValueError(f"changes must be a list with at most {MAX_CHANGES} entries")
@@ -28,19 +31,23 @@ def parse(text, horizon, suppliers=None, work_centres=None):
         kind = c.get("type") if isinstance(c, dict) else None
         if kind not in FIELDS:
             raise ValueError(f"unknown change {c}: type must be one of {', '.join(FIELDS)}")
-        if set(c) != FIELDS[kind] | {"type"}:
-            raise ValueError(f"{kind} needs exactly these fields: {', '.join(sorted(FIELDS[kind]))}")
+        if set(c) - OPTIONAL.get(kind, set()) != FIELDS[kind] | {"type"}:
+            raise ValueError(f"{kind} needs exactly these fields: {', '.join(sorted(FIELDS[kind]))}"
+                             + (f" (optional: {', '.join(OPTIONAL[kind])})" if kind in OPTIONAL else ""))
         if kind == "service_level":
             if isinstance(c["value"], bool) or not isinstance(c["value"], (int, float)) or not 0.5 < c["value"] < 1:
                 raise ValueError("service_level must be between 0.5 and 1, for example 0.98")
+            if items is not None and "item" in c and c["item"] not in items:
+                raise ValueError(f"unknown item {c['item']!r}. Known: {', '.join(sorted(items))}")
             continue
         if any(type(c[f]) is not int for f in ("from_week", "to_week")) or not 1 <= c["from_week"] <= c["to_week"] <= horizon:
             raise ValueError(f"{kind}: weeks must be whole numbers from 1 to {horizon}, from_week not after to_week")
         field, known = ("supplier", suppliers) if kind == "supplier_shutdown" else ("work_centre", work_centres)
         if known is not None and c[field] not in known:
             raise ValueError(f"unknown {field} {c[field]!r}. Known: {', '.join(sorted(known))}")
-    if sum(c["type"] == "service_level" for c in changes) > 1:
-        raise ValueError("only one service_level per run")
+    targets = [c.get("item") for c in changes if c["type"] == "service_level"]
+    if len(targets) != len(set(targets)):
+        raise ValueError("only one service_level per item")
     return changes
 
 
@@ -58,8 +65,16 @@ def machines_down(changes):
     return {(c["work_centre"], w) for c in changes if c["type"] == "machine_down" for w in _weeks(c)}
 
 
-def service_level(changes):
-    return next((float(c["value"]) for c in changes if c["type"] == "service_level"), None)
+def new_targets(changes, targets, groups):
+    """Fill rate targets with the changes: first those for all products, then groups, then single materials.
+    `targets` is (material, plant) -> target, `groups` is material -> group."""
+    changed = dict(targets)
+    levels = [c for c in changes if c["type"] == "service_level"]
+    for c in sorted(levels, key=lambda c: 0 if "item" not in c else 1 if c["item"] in groups.values() else 2):
+        for k in changed:
+            if c.get("item") in (None, k[0], groups.get(k[0])):
+                changed[k] = float(c["value"])
+    return changed
 
 
 # --- comparing two plans ---
@@ -166,12 +181,12 @@ def totals(snapshot):
 
 
 def describe(changes, weeks, names):
-    """The changes in words. `weeks` are the start dates of the plan, `names` maps supplier ids to names."""
+    """The changes in words. `weeks` are the start dates of the plan, `names` maps supplier ids and material numbers to names."""
     def dates(c):
         return f"{_span(_weeks(c))} (from {weeks[c['from_week'] - 1]})"
     text = {"supplier_shutdown": lambda c: f"{names.get(c['supplier']) or c['supplier']} delivers nothing in {dates(c)}",
             "machine_down": lambda c: f"{c['work_centre']} cannot run in {dates(c)}",
-            "service_level": lambda c: f"service level {c['value']:.1%}"}
+            "service_level": lambda c: f"fill rate target {c['value'] * 100:g}% for {names.get(c.get('item')) or c.get('item') or 'all products'}"}
     return "; ".join(text[c["type"]](c) for c in changes) or "no change"
 
 
