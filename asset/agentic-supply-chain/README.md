@@ -16,7 +16,7 @@ How to build and adapt each step: [`SKILL.md`](skills/agentic-supply-chain/SKILL
    the `src` folder next to them.
 2. Set your catalogs and schemas in [`src/supply_chain/settings.py`](src/supply_chain/settings.py). They apply to all notebooks.
 3. Run `00` and `01`. The report from `01` shows which of your tables are ready and what is missing.
-4. Set the names of your source tables and columns: in the **Config** cell of `03`–`08`, and in the queries of `06`–`09` and `13`.
+4. Set the names of your source tables and columns: in the **Config** cell of `03`–`08`, and in the queries of `05`–`07` and `09` and `13`.
 5. If you already have a demand forecast, you can skip `03` and point `04` at it with the `forecast_table` widget. The
    safety stock in `11` also needs that forecast's backtest, in the table format that `03` writes.
 6. Run `02` to `15` in order. Where your business works differently, change the code at the
@@ -44,7 +44,7 @@ databricks jobs create --json @/tmp/refresh.json
 
 ### Email new issues to their owners
 
-Every issue belongs to a role: Demand Planner, Inventory Planner, Procurement Manager, Buyer, Production Planner or Logistics Manager.
+Every issue belongs to a role: Demand Planner, Procurement Manager, Buyer, Production Planner, Logistics Manager or Inventory Planner.
 Run `18` once after creating the job, with these parameters:
 
 - `refresh_job_id`: the id that `databricks jobs create` returned
@@ -106,10 +106,10 @@ asset/agentic-supply-chain/
     02_planning_config                 thresholds, planning settings, supplier limits
     03_generate_demand_forecast        weekly forecast: several models, best one per series (MMF)
     04_demand_twin
-    05_inventory_twin
-    06_procurement_twin
-    07_production_twin
-    08_distribution_twin
+    05_procurement_twin
+    06_production_twin
+    07_distribution_twin
+    08_inventory_twin                  stock: how much, how long it lasts
     09_relationship_layer              network of the twins, bill of materials
     10_issues                          problems found in the twins
     11_inventory_policy                safety stock and order-up-to levels

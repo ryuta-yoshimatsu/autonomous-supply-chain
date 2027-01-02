@@ -5,7 +5,7 @@ description: >-
   business — digital twins, twin views, issues, planning engines, and a governed
   agent. Use when the user wants to build, scaffold, or extend a supply-chain monitoring,
   planning, or agentic-orchestration solution on Databricks, or mentions digital twins,
-  control tower, demand/inventory/procurement/production/distribution twins, or
+  control tower, demand/procurement/production/distribution/inventory twins, or
   agentic supply chain.
 ---
 
@@ -19,8 +19,8 @@ business logic at the marked extension points.
 ## Mental model
 
 Closed loop: `PLAN → EXECUTE/SOURCE → MONITOR → RESPOND → ↻ re-plan`, built on five
-business **digital twins**: demand, procurement, inventory/material flow, production,
-distribution/fulfillment.
+business **digital twins**: demand, procurement, production, distribution/fulfillment,
+inventory.
 
 The twins are the **state layer**. Everything downstream (KPIs, app, issues,
 planning engines, agent) reads from the twins, not from raw source tables.
@@ -59,7 +59,7 @@ Copy this checklist and track your own progress. Every step has notebooks; Step 
 - [ ] Step 1: Foundation — monitoring schema
 - [ ] Step 2: Data profiling & gap analysis — map sources, profile, assess readiness, find gaps
 - [ ] Step 3: Generate demand forecast (optional — only if a demand forecast is missing)
-- [ ] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
+- [ ] Step 4: Digital twin state layer (demand, procurement, production, distribution, inventory)
 - [ ] Step 5: KPI / twin views (Genie agent + Twin Explorer app)
 - [ ] Step 6: Issues + alerts
 - [ ] Step 7: Planning engines (inventory policy, material requirements, production schedule, purchase plan)
@@ -103,16 +103,16 @@ runnable and schedulable):
 ```
 - [ ] 02_planning_config.ipynb     -> planning_config            (governed params + supplier limits — run BEFORE the twins)
 - [ ] 04_demand_twin.ipynb         -> demand_twin_current        + demand_twin_metrics_timeseries
-- [ ] 05_inventory_twin.ipynb      -> inventory_twin_current     + inventory_twin_metrics_timeseries
-- [ ] 06_procurement_twin.ipynb    -> procurement_twin_current   + procurement_twin_metrics_timeseries
-- [ ] 07_production_twin.ipynb     -> production_twin_current    + production_twin_metrics_timeseries
-- [ ] 08_distribution_twin.ipynb   -> distribution_twin_current  + distribution_twin_metrics_timeseries
+- [ ] 05_procurement_twin.ipynb    -> procurement_twin_current   + procurement_twin_metrics_timeseries
+- [ ] 06_production_twin.ipynb     -> production_twin_current    + production_twin_metrics_timeseries
+- [ ] 07_distribution_twin.ipynb   -> distribution_twin_current  + distribution_twin_metrics_timeseries
+- [ ] 08_inventory_twin.ipynb      -> inventory_twin_current     + inventory_twin_metrics_timeseries
 - [ ] 09_relationship_layer.ipynb  -> v_network_nodes            + v_network_edges (graph views)
 ```
 
 Seed **`02_planning_config`** first (governed thresholds/params the twins read via `run.param(...)`),
-then start with **demand** then **inventory** (inventory connects everything), then procurement,
-production, distribution. (`02_planning_config` is described in detail under Step 6 — it is
+then **demand**, procurement, production, distribution, and **inventory** last: stock is what lies between
+buying, making and shipping, so it is easiest to explain once those are known. It reads only the demand twin. (`02_planning_config` is described in detail under Step 6 — it is
 numbered early so its parameters exist before any detection notebook consumes them.)
 
 **Reproducible per-twin procedure** (follow for every twin notebook):
@@ -136,7 +136,10 @@ are computed; mark business logic with `# TODO — EXTEND for your business`.
 
 ### Step 5 — KPI / twin views
 Derive KPIs from the twins (not raw source). Build a Genie agent + **direct twin views** in the app
-so users can inspect twin state, history, dependencies, and risk — not only KPIs.
+so users can inspect twin state, history, dependencies, and risk — not only KPIs. Show the inventory twin as
+**Stock**, at the places where it lies (purchased, between production steps, finished) and in plain words: how much, used
+per day, lasts until, on the way (`apps/twin_explorer/stock.py`). "Positions" and "days of cover" are hard to picture, and a
+total over items with different units means nothing.
 
 **KPI layer.** The Genie agent, with a reproducible notebook (source of truth), and the KPIs per twin in the app.
 Deploy against your target workspace's CLI profile. Make sure the workspace MCP server config
@@ -174,7 +177,7 @@ exposed as one typed graph and the app lets users drill into any node's operatio
    - **Inventory is not a column.** `PLANT` nodes + `PRODUCED_AT`/`STOCKED_AT` edges are excluded
      (`EXCLUDE_TYPES`); inventory levels surface on the **MATERIAL** node instead — they set its
      RED/AMBER/GREEN status, appear in the hover tooltip (`on_hand`, `min_days_of_cover`), and get an
-     "Inventory" tab in the click drilldown.
+     "Stock" tab in the click drilldown.
    - **Material-centric ego graph** (default): pick a material → its 1–3-hop neighbourhood.
    - **Domain networks** (toggle): presets over edge types (Source / Make / Stock / Deliver / Whole).
    - **Click-to-drill:** `agraph()` returns the clicked node id → `backend.node_drilldown()` shows that
@@ -186,7 +189,7 @@ exposed as one typed graph and the app lets users drill into any node's operatio
 
 > **Pitfall:** `productionorders.PrimaryWorkCentre_ARBID_Item` can be **entirely NULL**. The
 > reliable key is the header field `productionordersheader.PrimaryWorkCentre_ARBID`
-> (matches `workcentres.WorkCentreObjectID_OBJID`). `07_production_twin.ipynb` joins on the
+> (matches `workcentres.WorkCentreObjectID_OBJID`). `06_production_twin.ipynb` joins on the
 > header field, so `primary_work_centre` / `is_bottleneck` populate and `ROUTED_THROUGH` edges exist.
 
 ### Step 6 — Issues + alerts
@@ -274,7 +277,7 @@ beans net once). **Consistency:** **week 1 of the MRP plan equals nb 11's "order
 **Key point:** the order-up-to stays lead-time-sized; the horizon is covered by *re-applying* the short policy per
 week, not by targeting 13 weeks of stock. v1 caveats: **infinite capacity** (nb 13 then schedules the production orders
 against line capacity); **open purchase orders are dated scheduled receipts** (`monitoring.procurement_open_receipts`
-from nb 06 — one row per PO line the source has not closed, `IsDelivered = false`; placed in its due week, overdue
+from nb 05 — one row per PO line the source has not closed, `IsDelivered = false`; placed in its due week, overdue
 → week 1; lines closed short are `short_closed_qty`, not supply), so week 1 equals nb 11 unless an open PO is due
 later in the horizon; open *production* orders still fold into week 1 (none in data); **UOM**
 normalized within a family (cross-family flagged `uom_mismatch` — e.g. milk ML vs stock L). **Known limitation:**
@@ -301,7 +304,7 @@ timestamps. nb 15 loads the schedule as a `PRODUCTION` plan version. v1 limits: 
 `# TODO — EXTEND`: OR-Tools CP-SAT, holidays, order-level precedence.
 
 **Purchase plan: feasible plan, PO messages, supplier limits.** Closes the loop from the schedule back
-to purchasing. `notebooks/06_procurement_twin.ipynb` puts the supplier facts MRP needs on `procurement_twin_current`
+to purchasing. `notebooks/05_procurement_twin.ipynb` puts the supplier facts MRP needs on `procurement_twin_current`
 (supplier × material): planning `lead_time_weeks`, `p80_lead_time_days`, latest `unit_price` (full PO history), plus
 `weekly_capacity` / `min_order_qty` / `order_multiple` from the `SUPPLIER_MATERIAL` rows of `planning_config`
 (plant-specific row beats an all-plants row; no row = unconstrained; limit rows that match no supplier × material are
@@ -428,7 +431,6 @@ empty in normal runs; a service level also needs `11` and `12`.
 - **Procurement Twin** owns inbound supplier state (POs, receipts, OTIF, lead time, risk).
   Reliability rates (OTIF / on-time / in-full) are computed **line-level** by default; a
   **quantity-weighted** variant (weight each PO line by quantity) is an optional extension.
-- **Inventory Twin** owns stock position, availability, days-of-cover, projections, ATP.
 - **Production Twin** owns manufacturing execution/capacity (WIP, yield/scrap, work-centre load, bottleneck).
   Caveats: quality percents (yield/scrap/first-pass) are **unweighted** item-level averages
   (qty-weighted is an optional extension); header metrics (cost variance, schedule adherence,
@@ -443,6 +445,7 @@ empty in normal runs; a service level also needs `11` and `12`.
   while `on_time_rate` excludes NULLs; `avg_transit_days` is a derived estimate, not carrier data;
   current windows by delivery-creation date, time-series buckets by goods-issue date. Coverage is
   limited by delivery data (only a few materials — see readiness).
+- **Inventory Twin** owns stock position, availability, days-of-cover, projections, ATP.
 
 Other twins may **consume** these values but must not redefine them.
 

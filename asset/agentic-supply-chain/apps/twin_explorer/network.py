@@ -34,7 +34,7 @@ TYPE_SIZE = {"RAW_MATERIAL": 18, "FINISHED_GOOD": 28, "SUPPLIER": 18, "WORK_CENT
 # Materials are split by type in v_network_nodes: RAW_MATERIAL (ROH/HIBE) vs FINISHED_GOOD
 # (FERT/HALB/HAWA or anything produced in the BOM); node_id stays 'MATERIAL:<matnr>'.
 # Inventory (PLANT) is intentionally NOT a column: inventory levels are exposed on the material
-# node instead (status colour + hover tooltip + the "Inventory" drilldown tab).
+# node instead (status colour + hover tooltip + the "Stock" drilldown tab).
 LAYER = {
     "SUPPLIER": (0, "Procurement"),
     "RAW_MATERIAL": (1, "Raw materials"),

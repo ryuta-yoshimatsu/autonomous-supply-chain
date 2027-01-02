@@ -29,30 +29,6 @@ TWINS = {
              "lines": ["actual_demand_qty", "forecast_qty"]},
         ],
     },
-    "Inventory": {
-        "icon": "📦",
-        "current": "inventory_twin_current",
-        "timeseries": "inventory_twin_metrics_timeseries",
-        "keys": ["material", "plant"],
-        "filters": ["material_group", "plant"],
-        "label_col": "material_text",
-        "risk_col": "is_low_cover",
-        "kpis": [
-            {"label": "Positions", "agg": "count"},
-            {"label": "Stockouts", "col": "is_stockout", "agg": "sum", "fmt": "{:,.0f}"},
-            {"label": "Low cover", "col": "is_low_cover", "agg": "sum", "fmt": "{:,.0f}"},
-            {"label": "Overstock", "col": "is_overstock", "agg": "sum", "fmt": "{:,.0f}"},
-            {"label": "On hand", "col": "on_hand_qty", "agg": "sum", "fmt": "{:,.0f}"},
-        ],
-        "display": ["material", "material_text", "material_group", "plant", "on_hand_qty",
-                    "days_of_cover_actual", "days_of_cover_demand", "is_stockout", "is_low_cover",
-                    "is_overstock", "projected_stockout_date", "horizon_total_forecast_qty"],
-        "charts": [
-            {"title": "On-hand stock", "cols": ["on_hand_qty"]},
-            {"title": "Receipts vs issues", "cols": ["receipt_qty", "issue_qty"]},
-            {"title": "Days of cover", "cols": ["days_of_cover"]},
-        ],
-    },
     "Procurement": {
         "icon": "🚚",
         "current": "procurement_twin_current",
@@ -126,6 +102,16 @@ TWINS = {
             {"title": "Ordered vs delivered", "cols": ["ordered_qty", "delivered_qty"]},
             {"title": "Fill & OTIF rate", "cols": ["fill_rate", "otif_rate"]},
             {"title": "Avg delay (days)", "cols": ["avg_delay_days"]},
+        ],
+    },
+    "Stock": {                                  # the inventory twin; its page is stock.py
+        "icon": "📦",
+        "timeseries": "inventory_twin_metrics_timeseries",
+        "keys": ["material", "plant"],
+        "charts": [
+            {"title": "In stock", "cols": ["on_hand_qty"]},
+            {"title": "In and out per day", "cols": ["receipt_qty", "issue_qty"]},
+            {"title": "Days it lasts, at recent use", "cols": ["days_of_cover"]},
         ],
     },
 }

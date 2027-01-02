@@ -3,7 +3,9 @@
 Streamlit app that visualizes all five agentic-supply-chain digital twins and lets users
 filter and drill down into any series' metric time-series.
 
-- **Twins:** Demand, Inventory, Procurement, Production, Distribution.
+- **Twins:** Demand, Procurement, Production, Distribution, Stock.
+- **Stock page** (the inventory twin): purchased materials, items between two production steps, and finished goods. For each item:
+  how much there is, how much is used per day, how long it lasts, and what is on the way. The place follows from the bill of materials.
 - **Reads:** `mickmickstableawscoff_catalog.monitoring.*_twin_current` and `*_twin_metrics_timeseries`
   via a Databricks **SQL warehouse** (analytical access; no data copied).
 - **Auth:** **user authorization (on-behalf-of-user)**. Queries run as the logged-in user via
@@ -29,6 +31,7 @@ filter and drill down into any series' metric time-series.
 twin_explorer/
   app.py            # Streamlit UI (generic; driven by twins.py)
   twins.py          # per-twin config: tables, keys, filters, KPIs, display + chart columns
+  stock.py          # the Stock page
   backend.py        # SQL warehouse data access (cached)
   approvals.py      # the Approvals page
   store.py          # the plan store in Lakebase: planner decisions, reading and approving plans
@@ -80,4 +83,4 @@ Because queries run on-behalf-of the user, each user needs their own UC access t
 `monitoring` tables (the service principal needs no Unity Catalog data grants).
 
 ## Extending
-Add or adjust a twin in `twins.py` (tables, keys, filters, KPIs, charts) — the UI is generic.
+Add or adjust a twin in `twins.py` (tables, keys, filters, KPIs, charts) — the UI is generic. Only Stock has a page of its own.

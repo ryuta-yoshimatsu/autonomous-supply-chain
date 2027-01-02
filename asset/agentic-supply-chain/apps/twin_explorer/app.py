@@ -1,6 +1,6 @@
 """Digital Twin Explorer — Streamlit app over the agentic supply chain monitoring layer.
 
-Visualizes all five digital twins (Demand, Inventory, Procurement, Production, Distribution)
+Visualizes all five digital twins (Demand, Procurement, Production, Distribution, Stock)
 and lets users filter and drill down into any series' metric time-series.
 """
 
@@ -13,6 +13,7 @@ import approvals
 import backend
 import network
 import replan
+import stock
 import store
 from twins import TWINS
 
@@ -127,6 +128,11 @@ def render_drilldown(twin_key: str, cfg: dict, df: pd.DataFrame, user_id: str, t
     if label_col and label_col in df.columns and not subset.empty:
         st.caption(f"{label_col}: {subset.iloc[0][label_col]}")
 
+    render_history(cfg, sel, user_id, token)
+
+
+def render_history(cfg: dict, sel: dict, user_id: str, token):
+    """The charts of one series over time."""
     where = backend.where_from_keys(sel)
     ts = backend.load_timeseries(cfg["timeseries"], where, user_id, token)
     if ts.empty:
@@ -401,7 +407,10 @@ def main():
     else:
         twin_key = st.sidebar.radio("Digital twin", list(TWINS.keys()),
                                     format_func=lambda k: f"{TWINS[k].get('icon','')} {k}")
-        render_twin(twin_key, user_id, token)
+        if twin_key == "Stock":
+            stock.render(user_id, token, TWINS[twin_key], render_history)
+        else:
+            render_twin(twin_key, user_id, token)
 
 
 if __name__ == "__main__":
