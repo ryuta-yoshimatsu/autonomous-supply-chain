@@ -8,7 +8,7 @@ Notebooks and guidance for building a system that watches your supply chain, pla
 
 ## What it does
 
-- **Shows the current state.** Five digital twins (demand, inventory, procurement, production, distribution) feed a dashboard, an app and a Genie agent.
+- **Shows the current state.** Five digital twins (demand, inventory, procurement, production, distribution) feed an app and a Genie agent.
 - **Finds problems.** One list with a severity and an owner. Owners get an email about new serious ones.
 - **Plans.** Weekly forecast, stock targets, production and purchases, within machine and supplier limits. One job refreshes it every night.
 - **Answers "what if?"** What changes if a supplier closes, a machine is down, or the service level is higher?

@@ -21,7 +21,7 @@ How to build and adapt each step: [`SKILL.md`](skills/agentic-supply-chain/SKILL
    safety stock in `11` also needs that forecast's backtest, in the table format that `03` writes.
 6. Run `02` to `15` in order. Where your business works differently, change the code at the
    `# TODO — EXTEND for your business` markers.
-7. Run `16` and `17` once to create the dashboard and the Genie agent. To let it run what-ifs, see [Set up the agent](#set-up-the-agent).
+7. Run `17` once to create the Genie agent. To let it run what-ifs, see [Set up the agent](#set-up-the-agent).
 
 The notebooks are filled in for CoffCoff, a coffee roastery with SAP-style tables. Use them as a worked example.
 
@@ -117,7 +117,6 @@ asset/agentic-supply-chain/
     13_production_schedule             orders fitted to machine capacity
     14_purchase_plan                   purchases within supplier limits, options for late orders
     15_plan_store                      plan versions, approvals and audit log in Lakebase
-    16_control_tower_dashboard         creates the dashboard
     17_genie_space                     creates or updates the Genie agent
     18_email_alerts                    emails new issues to their owners after each nightly run
     19_what_if                         plans again with a change and compares, run when needed

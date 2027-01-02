@@ -2,7 +2,7 @@
 name: agentic-supply-chain
 description: >-
   Guide a data team to build an agentic supply chain on Databricks for their own
-  business — digital twins, KPI/control tower, issues, planning engines, and a governed
+  business — digital twins, twin views, issues, planning engines, and a governed
   agent. Use when the user wants to build, scaffold, or extend a supply-chain monitoring,
   planning, or agentic-orchestration solution on Databricks, or mentions digital twins,
   control tower, demand/inventory/procurement/production/distribution twins, or
@@ -22,7 +22,7 @@ Closed loop: `PLAN → EXECUTE/SOURCE → MONITOR → RESPOND → ↻ re-plan`, 
 business **digital twins**: demand, procurement, inventory/material flow, production,
 distribution/fulfillment.
 
-The twins are the **state layer**. Everything downstream (KPIs, dashboards, issues,
+The twins are the **state layer**. Everything downstream (KPIs, app, issues,
 planning engines, agent) reads from the twins, not from raw source tables.
 
 ## Core principles (do not violate)
@@ -46,7 +46,7 @@ planning engines, agent) reads from the twins, not from raw source tables.
   `plan_versions.py`, `what_if.py`.
 - Notebooks import it with `sys.path.append(os.path.abspath("../src"))`, so `notebooks/` and `src/` must stay next to each other
   in the workspace. There is nothing to build or install.
-- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01` and `16`–`18` are for the setup,
+- **The notebooks run in the order of their numbers**, and each runs once: `02`–`15`. `00`, `01`, `17` and `18` are for the setup (there is no `16`),
   `19` runs when someone asks a what-if question.
 - After changing a module, run `tests/run_tests`: small examples with known answers, no source tables needed. The plan store tests
   use the Lakebase project, in a schema of their own that is dropped at the end.
@@ -60,7 +60,7 @@ Copy this checklist and track your own progress. Every step has notebooks; Step 
 - [ ] Step 2: Data profiling & gap analysis — map sources, profile, assess readiness, find gaps
 - [ ] Step 3: Generate demand forecast (optional — only if a demand forecast is missing)
 - [ ] Step 4: Digital twin state layer (demand, inventory, procurement, production, distribution)
-- [ ] Step 5: KPI / control tower / twin views (AI/BI dashboard + Genie + network app)
+- [ ] Step 5: KPI / twin views (Genie agent + Twin Explorer app)
 - [ ] Step 6: Issues + alerts
 - [ ] Step 7: Planning engines (inventory policy, material requirements, production schedule, purchase plan)
 - [ ] Step 8: Plan-of-record + scenario store (Lakebase)
@@ -134,22 +134,18 @@ numbered early so its parameters exist before any detection notebook consumes th
 `gold`, write `monitoring`; keep the canonical output columns stable, change only how they
 are computed; mark business logic with `# TODO — EXTEND for your business`.
 
-### Step 5 — KPI / control tower / twin views
-Derive KPIs from the twins (not raw source). Build dashboards + Genie + **direct twin views**
+### Step 5 — KPI / twin views
+Derive KPIs from the twins (not raw source). Build a Genie agent + **direct twin views** in the app
 so users can inspect twin state, history, dependencies, and risk — not only KPIs.
 
-**KPI layer.** Two governed surfaces, each with a reproducible notebook (source of truth).
+**KPI layer.** The Genie agent, with a reproducible notebook (source of truth), and the KPIs per twin in the app.
 Deploy against your target workspace's CLI profile. Make sure the workspace MCP server config
 (`.cursor/mcp.json`) points at the same profile; if MCP tools aren't reachable, reload the MCP
-server or use the CLI/SDK as the notebooks do. KPIs are computed directly over the `*_twin_current`
-tables in the dashboard dataset SQL and by Genie. (An earlier version also built one UC metric view per
+server or use the CLI/SDK as the notebook does. KPIs are computed directly over the `*_twin_current`
+tables by the app and by Genie. (An earlier version also built one UC metric view per
 twin; nothing read them, so they were dropped. Add metric views back only when several consumers must
 share the same KPI definitions.)
-1. **AI/BI dashboard** "Supply Chain Control Tower" — `notebooks/16_control_tower_dashboard.ipynb`
-   (deploys via SDK `POST /api/2.0/lakeview/dashboards` then `/published`). 7 datasets (tested first),
-   cross-twin KPI counters + per-domain bar charts + detail tables. Rules: **test every dataset SQL
-   before deploying**; widget `fields[].name` must equal `encodings.fieldName`.
-2. **Genie agent** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
+- **Genie agent** "Supply Chain Digital Twins" — `notebooks/17_genie_space.ipynb` (builds the
    `serialized_space`: `version: 2`, `data_sources.tables` [**sorted by identifier**],
    `instructions.text_instructions`; creates via `POST /api/2.0/genie/spaces`, or updates the
    one in `space_id`). Points at the 10 twin tables, `issues` and the plan tables, with tailored guidance (grain per twin,
@@ -418,7 +414,7 @@ empty in normal runs; a service level also needs `11` and `12`.
 
 | Decision | Default | Why |
 |----------|---------|-----|
-| Twin storage | Delta in Unity Catalog | Analytical scans, history, dashboards, governance |
+| Twin storage | Delta in Unity Catalog | Analytical scans, history, Genie, governance |
 | Plan / agent workflow state | Lakebase (Postgres) only | Mutable, transactional, app-driven |
 | Twin granularity | five separate twins | Business clarity, ownership, domain agent tools |
 | Relationship/network objects | views first, materialize later | Avoid premature complexity |

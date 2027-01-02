@@ -7,12 +7,6 @@ variables:
     description: "Name of your solution accelerator"
     default: "my-solution-accelerator"
     
-  # The "warehouse_id" variable is used to reference the warehouse used by the dashboard.
-  warehouse_id:
-    lookup:
-      # Replace this with the name of your SQL warehouse.
-      warehouse: "Shared Unity Catalog Serverless"
-      
   # Environment variable used for deployment paths
   environment:
     description: "Deployment environment (dev, staging, prod)"
@@ -31,13 +25,6 @@ resources:
   #     name: "your-app-name"
   #     description: "Your app description"
   #     source_code_path: "/Users/${workspace.current_user.userName}/${var.project_name}-${var.environment}/files/apps/your_app"
-
-  # Uncomment and customize if you have dashboards
-  # dashboards:
-  #   your_dashboard:
-  #     display_name: "Your Dashboard"
-  #     file_path: "./dashboards/your_dashboard.lvdash.json"
-  #     warehouse_id: "${var.warehouse_id}"
 
   # Example job workflow - customize based on your notebooks
   jobs:
@@ -85,10 +72,5 @@ resources:
 #     your_model:
 #       name: "Your Model"
 #       model_path: "models/your_model"
-#
-#   dashboards:
-#     your_dashboard:
-#       display_name: "Your Dashboard"
-#       file_path: "./dashboards/your_dashboard.lvdash.json"
 
 # For more options and schema, see: https://docs.databricks.com/aws/en/dev-tools/bundles/settings
