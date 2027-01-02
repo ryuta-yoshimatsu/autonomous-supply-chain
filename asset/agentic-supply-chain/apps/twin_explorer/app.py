@@ -9,6 +9,7 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
+import approvals
 import backend
 import network
 import replan
@@ -390,11 +391,13 @@ def main():
         "Explore the twin network or drill into any single twin."
     )
     st.sidebar.caption(f"Signed in as: {user_id}")
-    view = st.sidebar.radio("View", ["🕸️ Network", "🔭 Twins", "🚨 Issues"])
+    view = st.sidebar.radio("View", ["🕸️ Network", "🔭 Twins", "🚨 Issues", "✅ Approvals"])
     if view == "🕸️ Network":
         network.render_network(user_id, token)
     elif view == "🚨 Issues":
         render_issues(user_id, token)
+    elif view == "✅ Approvals":
+        approvals.render(user_id, token)
     else:
         twin_key = st.sidebar.radio("Digital twin", list(TWINS.keys()),
                                     format_func=lambda k: f"{TWINS[k].get('icon','')} {k}")

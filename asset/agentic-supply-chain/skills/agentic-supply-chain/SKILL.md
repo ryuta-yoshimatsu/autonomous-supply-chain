@@ -369,13 +369,17 @@ Refused attempts return `refused: ...` and are kept in `refused_transition`; the
 - The agent has **its own service principal** (widget `agent_service_principal` in `15`): `SELECT` on `plan_version` and `scenario`, `INSERT` on
   `agent_tool_call`, `EXECUTE` on the function, nothing else. `15` stops if that login is an approver. It must never use a person's
   login, be the owner of the tables or be in `databricks_superuser`: those can write to the tables without the function.
-- An app that approves for its signed-in users calls the function with its own login, so it needs its own rule before it can approve.
+- **Approvals page** (`apps/twin_explorer/approvals.py`, `store.decide`): the app reads plans with its own service principal (`SELECT` only, no
+  `EXECUTE`), and approves over a second connection with the **signed-in person's** forwarded token as the password (app user scope
+  `postgres`). So `session_user` is the person and the approver rule needs no exception. Never fall back to the app's own login.
+  `SUPPLY` and `PRODUCTION` of one run are decided in one transaction (linked by `summary.schedule_refresh_id`). An approver needs a role
+  in the Lakebase project.
 Each run loads the latest MRP run as a Baseline `SUPPLY` version (`mrp_plan` `pass = 'feasible'` from `14`
 when it is built on the current unconstrained run, else the unconstrained plan) and the latest
 `monitoring.production_schedule` (nb 13) as a `PRODUCTION` version → `recommended` (keyed on the engine
 `refresh_id`, so re-runs add nothing), runs a guardrail check (approval without an approver must fail). Lakebase is the only copy of plan versions and lines: the
 database is not registered in Unity Catalog (that needs `CREATE CATALOG` on the metastore), so the app and the agent
-read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: plan-vs-actual monitor (`committed → monitored`), approval UI in the Twin Explorer, register Lakebase in Unity Catalog.
+read it through Postgres; register it later to query it from SQL. Run after `13` and `14`. `# TODO — EXTEND`: plan-vs-actual monitor (`committed → monitored`), rollback and line overrides in the Twin Explorer, register Lakebase in Unity Catalog.
 
 ### Step 9 — Agentic orchestration
 The agent is the **Genie agent** from `17`. It reads the tables as the signed-in user and gets four narrow tools from a small MCP

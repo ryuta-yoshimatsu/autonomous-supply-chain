@@ -272,3 +272,106 @@ def test_the_agents_calls_are_logged(store, agent):
     with store.connect() as conn:
         assert conn.execute(f"SELECT tool, arguments, answer FROM {store.schema}.agent_tool_call").fetchall() == [
             ("start_what_if", {"question": "x"}, "started")]
+
+
+# --- the approval code of the Twin Explorer in apps/twin_explorer ---
+@pytest.fixture
+def app(store, monkeypatch):
+    path = os.path.abspath("../apps/twin_explorer/store.py")
+    if not os.path.exists(path):
+        pytest.skip("apps/twin_explorer is not next to the tests")
+    spec = importlib.util.spec_from_file_location("app_store", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.real_connect, module.logins = module._connect, []
+
+    def connect(user=None, token=None):
+        module.logins.append((user, token))
+        conn = store.connect()
+        conn.row_factory = psycopg.rows.dict_row
+        return conn
+    monkeypatch.setattr(module, "S", store.schema)
+    monkeypatch.setattr(module, "_connect", connect)
+    return module
+
+
+def load_pair(store, run_id, what_if=None):
+    """A material plan and the schedule it is built on, as 15 and 19 load them."""
+    with store.connect() as conn:
+        scenario = store.what_if(conn, what_if, "supplier closed", {"question": "And if?"}) if what_if else store.baseline(conn)
+        for plan_type, run, summary in (("SUPPLY", run_id, {"schedule_refresh_id": f"{run_id}-schedule"}),
+                                        ("PRODUCTION", f"{run_id}-schedule", {"mrp_refresh_id": "mrp"})):
+            version = store.load_version(conn, scenario, plan_type, "test", run, run, "2026-01-05", 1, summary, [], "test",
+                                         status="simulated" if what_if else "recommended")
+            if what_if:
+                conn.execute(f"SELECT {store.schema}.transition_plan(%s, 'recommended', 'agent', 'agent', 'fewer late orders')", (version,))
+
+
+def waiting(app, run_id):
+    return next(g for g in app.together(app.plans()["plans"]) if g[0]["source_refresh_id"] == run_id)
+
+
+def test_a_plan_and_its_schedule_are_shown_and_decided_together(store, app):
+    load_pair(store, "run1")
+    load_pair(store, "what-if1", what_if="1")
+    groups = app.together(app.plans()["plans"])
+    assert sorted(tuple(p["source_refresh_id"] for p in g) for g in groups) == [("run1", "run1-schedule"), ("what-if1", "what-if1-schedule")]
+    assert waiting(app, "what-if1")[0]["agent_reason"] == "fewer late orders" and waiting(app, "run1")[0]["agent_reason"] is None
+    assert app.decide(waiting(app, "run1"), "approved", "", store.user, "token") is None
+    assert app.decide(waiting(app, "run1"), "committed", "go", store.user, "token") is None
+    assert statuses(store) == {"run1": "committed", "run1-schedule": "committed", "what-if1": "recommended", "what-if1-schedule": "recommended"}
+    assert (store.user, "token") in app.logins                         # as the person, not as the app
+    assert {(h["action"], h["actor"]) for h in app.plans()["history"]} == {("APPROVE", store.user), ("COMMIT", store.user)}
+
+
+def test_committing_in_the_app_replaces_both_old_plans(store, app):
+    for run_id in ("run1", "run2"):
+        load_pair(store, run_id)
+        for status in ("approved", "committed"):
+            assert app.decide(waiting(app, run_id), status, "", store.user, "token") is None
+    assert statuses(store) == {"run1": "superseded", "run1-schedule": "superseded", "run2": "committed", "run2-schedule": "committed"}
+
+
+def test_a_rejection_keeps_the_reason(store, app):
+    load_pair(store, "run1")
+    assert app.decide(waiting(app, "run1"), "rejected", "too late", store.user, "token") is None
+    assert set(statuses(store).values()) == {"rejected"}
+    assert {h["comment"] for h in app.plans()["history"]} == {"too late"}
+
+
+def test_the_app_cannot_approve_for_someone_who_is_not_an_approver(store, app):
+    load_pair(store, "run1")
+    with store.connect() as conn:
+        conn.execute(f"DELETE FROM {store.schema}.approver")
+    assert app.decide(waiting(app, "run1"), "approved", "", store.user, "token").startswith("refused")
+    assert set(statuses(store).values()) == {"recommended"}
+    with store.connect() as conn:
+        assert conn.execute(f"SELECT count(*) FROM {store.schema}.refused_transition").fetchone()[0] == 1
+
+
+def test_a_plan_that_changed_meanwhile_is_not_touched(store, app):
+    load_pair(store, "run1")
+    seen = waiting(app, "run1")
+    move(store, seen[1]["id"], "approved", "someone else", "human")
+    assert "has changed" in app.decide(seen, "rejected", "no", store.user, "token")
+    assert statuses(store) == {"run1": "recommended", "run1-schedule": "approved"}
+    assert [len(g) for g in app.together(app.plans()["plans"])] == [1, 1]    # no longer the same status: shown apart
+
+
+@pytest.mark.parametrize("user, token", [("planner@example.com", None), ("planner@example.com", ""), ("local-user", "token"), (None, "token")])
+def test_without_a_signed_in_person_nothing_is_decided(app, user, token):
+    with pytest.raises(PermissionError):
+        app.decide([], "approved", "", user, token)
+    assert app.logins == []
+
+
+def test_a_decision_signs_in_with_the_persons_own_token(app, monkeypatch):
+    def refuse(**login):
+        assert (login["user"], login["password"]) == ("planner@example.com", "their token")
+        raise psycopg.OperationalError("password authentication failed")
+    monkeypatch.setenv("PGHOST", "host")
+    monkeypatch.setenv("PGUSER", "the app")
+    monkeypatch.setattr(app, "WorkspaceClient", lambda: pytest.fail("used the app's own login"))
+    monkeypatch.setattr(app.psycopg, "connect", refuse)
+    with pytest.raises(psycopg.OperationalError):
+        app.real_connect("planner@example.com", "their token")

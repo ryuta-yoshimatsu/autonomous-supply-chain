@@ -98,7 +98,7 @@ class PlanStore:
 
     def migrate(self, app_service_principal="", agent_service_principal=""):
         """Create or update tables, lifecycle and approval function. The person who creates them is the first approver. The app may
-        only read and add planner decisions. The agent's tools app may read plan versions, ask for a status change and log its calls. The
+        only read plans, and read and add planner decisions: approvals go through the login of the signed-in person. The agent's tools app may read plan versions, ask for a status change and log its calls. The
         Lakebase resource of an app has to exist first (it creates the role)."""
         S = self.schema
         with self.connect() as conn:
@@ -115,7 +115,8 @@ class PlanStore:
                 conn.execute(f"INSERT INTO {S}.approver (db_user) VALUES (session_user)")
             print("approvers:", [r[0] for r in conn.execute(f"SELECT db_user FROM {S}.approver ORDER BY 1")])
             if app_service_principal:
-                for q in ("GRANT USAGE ON SCHEMA {s} TO {r}", "GRANT SELECT, INSERT ON {s}.planner_decision TO {r}"):
+                for q in ("GRANT USAGE ON SCHEMA {s} TO {r}", "GRANT SELECT, INSERT ON {s}.planner_decision TO {r}",
+                          "GRANT SELECT ON {s}.plan_version, {s}.plan_line, {s}.scenario, {s}.approver, {s}.plan_transition_log TO {r}"):
                     conn.execute(sql.SQL(q).format(s=sql.Identifier(S), r=sql.Identifier(app_service_principal)))
                 print("planner_decision: app access granted")
             if agent_service_principal:

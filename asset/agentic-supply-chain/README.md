@@ -55,6 +55,12 @@ After each refresh, a role with new high-severity issues gets one email that lis
 resolved and came back. If an alert step itself fails, that role gets an error email; use **Repair run** on the job to send the list.
 Run `18` again after changing an address or recreating the job.
 
+## Approve a plan
+
+New plans wait on the **Approvals** page of the Twin Explorer app ([setup](apps/twin_explorer/README.md)), next to the figures of the current plan
+of record. Approve a plan first, then make it the plan of record. Only people on the approver list can do this; the last section of `15`
+shows how to add someone, and how to approve with SQL if you don't use the app.
+
 ## Ask what would happen
 
 `19` plans again with a change and compares the result with the current plan, which stays as it is. It knows three changes: a supplier
